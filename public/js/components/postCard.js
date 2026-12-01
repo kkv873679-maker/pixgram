@@ -1,0 +1,481 @@
+import { api } from '../api.js';
+import { resolveUrl } from '../config.js';
+import { icons } from '../icons.js';
+import { openProfile, store } from '../state.js';
+import {
+  formatCount,
+  formatRelativeTime,
+  h,
+  renderAvatar,
+  renderUsernameLabel,
+  renderVerifiedBadge,
+  showToast,
+} from '../utils.js';
+import {
+  openCommentsModal,
+  openPostMenuModal,
+  openSharePostModal,
+} from './modals.js';
+
+export function createPostCard(post, { onDelete } = {}) {
+  const isOwner = store.user && store.user.id === post.user_id;
+  const mediaItems =
+    Array.isArray(post.media) && post.media.length > 0
+      ? post.media
+      : [{ media_url: post.media_url, media_type: post.media_type, position: 0 }];
+
+  const likesText = h('div', { className: 'post-likes' });
+  const captionBox = h('div', { className: 'post-caption' });
+  const locationSpan = h('span', { className: 'post-location' }, post.location || '');
+  const likeBtn = h('button', {
+    type: 'button',
+    className: `action-icon-btn${post.is_liked ? ' liked' : ''}`,
+    ariaLabel: 'Like post',
+  });
+  const saveBtn = h('button', {
+    type: 'button',
+    className: `action-icon-btn${post.is_saved ? ' saved' : ''}`,
+    ariaLabel: 'Save post',
+  });
+  const commentsLink = h('button', {
+    type: 'button',
+    className: 'post-comments-link',
+  });
+  const previewCommentsBox = h('div', { className: 'post-preview-comments' });
+  const heartBurst = h('div', { className: 'heart-burst' }, icons.heart(true, 76));
+
+  function syncLikesUi() {
+    likeBtn.innerHTML = '';
+    likeBtn.appendChild(icons.heart(post.is_liked, 24));
+    likeBtn.classList.toggle('liked', post.is_liked);
+    likesText.textContent = `${formatCount(post.likes_count)} ${post.likes_count === 1 ? 'like' : 'likes'}`;
+  }
+
+  function syncSaveUi() {
+    saveBtn.innerHTML = '';
+    saveBtn.appendChild(icons.bookmark(post.is_saved, 24));
+    saveBtn.classList.toggle('saved', post.is_saved);
+  }
+
+  function syncCaptionUi() {
+    locationSpan.textContent = post.location || '';
+    locationSpan.style.display = post.location ? 'block' : 'none';
+    captionBox.innerHTML = '';
+    if (post.caption) {
+      captionBox.style.display = 'block';
+      captionBox.append(
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'post-caption-user',
+            onClick: () => openProfile(post.author.username),
+          },
+          post.author.username,
+          post.author.is_verified ? renderVerifiedBadge() : null
+        ),
+        post.caption
+      );
+    } else {
+      captionBox.style.display = 'none';
+    }
+  }
+
+  function syncCommentsUi() {
+    if (post.comments_count > 0) {
+      commentsLink.style.display = 'inline-block';
+      commentsLink.textContent =
+        post.comments_count === 1 ? 'View 1 comment' : `View all ${post.comments_count} comments`;
+    } else {
+      commentsLink.style.display = 'none';
+    }
+
+    previewCommentsBox.innerHTML = '';
+    for (const c of post.preview_comments || []) {
+      previewCommentsBox.appendChild(
+        h(
+          'div',
+          { className: 'post-preview-comment' },
+          h(
+            'button',
+            {
+              type: 'button',
+              style: { fontWeight: 700, marginRight: '6px' },
+              onClick: () => openProfile(c.username),
+            },
+            c.username
+          ),
+          c.text
+        )
+      );
+    }
+  }
+
+  async function toggleLike(forceLike = false) {
+    if (forceLike && post.is_liked) return;
+    const nextLiked = forceLike ? true : !post.is_liked;
+    try {
+      const res = nextLiked
+        ? await api.post(`/api/posts/${post.id}/like`)
+        : await api.del(`/api/posts/${post.id}/like`);
+      post.is_liked = res.is_liked;
+      post.likes_count = res.likes_count;
+      syncLikesUi();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function triggerHeartBurst() {
+    heartBurst.classList.remove('animate');
+    void heartBurst.offsetWidth;
+    heartBurst.classList.add('animate');
+  }
+
+  async function toggleSave() {
+    const nextSaved = !post.is_saved;
+    try {
+      const res = nextSaved
+        ? await api.post(`/api/posts/${post.id}/save`)
+        : await api.del(`/api/posts/${post.id}/save`);
+      post.is_saved = res.is_saved;
+      syncSaveUi();
+      showToast(post.is_saved ? 'Saved to your collection' : 'Removed from saved');
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  likeBtn.addEventListener('click', () => toggleLike(false));
+  saveBtn.addEventListener('click', toggleSave);
+
+  const openComments = () =>
+    openCommentsModal(post, {
+      onCountChange: (count) => {
+        post.comments_count = count;
+        syncCommentsUi();
+      },
+    });
+  commentsLink.addEventListener('click', openComments);
+
+  // Follow inline pill if not following
+  const followInlineBtn =
+    !isOwner && !post.author.is_following
+      ? h(
+          'button',
+          {
+            type: 'button',
+            style: { color: 'var(--accent)', fontWeight: 700, fontSize: '13px', marginLeft: '6px' },
+            onClick: async () => {
+              try {
+                const res = await api.post(
+                  `/api/users/${encodeURIComponent(post.author.username)}/follow`
+                );
+                post.author.is_following = res.is_following;
+                followInlineBtn.remove();
+              } catch (err) {
+                showToast(err.message, true);
+              }
+            },
+          },
+          '• Follow'
+        )
+      : null;
+
+  const moreBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'icon-btn',
+      ariaLabel: 'Post options',
+      onClick: () =>
+        openPostMenuModal(post, {
+          onEdited: (updated) => {
+            post.caption = updated.caption;
+            post.location = updated.location;
+            syncCaptionUi();
+          },
+          onDeleted: (deletedId) => {
+            if (onDelete) onDelete(deletedId);
+          },
+        }),
+    },
+    icons.moreHorizontal(20)
+  );
+
+  // Media / Multi-item Carousel
+  const track = h('div', { className: 'carousel-track' });
+  const isCarousel = mediaItems.length > 1;
+  let activeSlide = 0;
+
+  const counterPill = isCarousel
+    ? h('span', { className: 'carousel-counter-pill' }, `1/${mediaItems.length}`)
+    : null;
+  const dotsWrap = isCarousel ? h('div', { className: 'carousel-dots' }) : null;
+  const dotEls = [];
+
+  for (let i = 0; i < mediaItems.length; i += 1) {
+    const item = mediaItems[i];
+    const slide = h('div', { className: 'carousel-slide', style: { position: 'relative' } });
+
+    if (item.media_type === 'video') {
+      const videoEl = h('video', {
+        src: resolveUrl(item.media_url),
+        className: 'post-media-video',
+        muted: true,
+        loop: true,
+        playsInline: true,
+        preload: 'metadata',
+      });
+      const muteBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'video-mute-pill',
+          ariaLabel: 'Toggle sound',
+          onClick: (e) => {
+            e.stopPropagation();
+            videoEl.muted = !videoEl.muted;
+            muteBtn.innerHTML = '';
+            muteBtn.appendChild(videoEl.muted ? icons.volumeOff(16) : icons.volumeOn(16));
+          },
+        },
+        icons.volumeOff(16)
+      );
+
+      let lastTap = 0;
+      videoEl.addEventListener('click', () => {
+        const now = Date.now();
+        if (now - lastTap < 280) {
+          triggerHeartBurst();
+          toggleLike(true);
+        } else if (videoEl.paused) {
+          videoEl.play().catch(() => {});
+        } else {
+          videoEl.pause();
+        }
+        lastTap = now;
+      });
+
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                videoEl.play().catch(() => {});
+              } else {
+                videoEl.pause();
+              }
+            }
+          },
+          { threshold: 0.65 }
+        );
+        observer.observe(videoEl);
+      }
+
+      slide.append(videoEl, muteBtn);
+    } else {
+      const imgEl = h('img', {
+        src: resolveUrl(item.media_url),
+        alt: post.caption || `Photo by ${post.author.username}`,
+        className: 'post-media-img',
+        loading: 'lazy',
+      });
+
+      let lastTap = 0;
+      imgEl.addEventListener('click', () => {
+        const now = Date.now();
+        if (now - lastTap < 280) {
+          triggerHeartBurst();
+          toggleLike(true);
+        }
+        lastTap = now;
+      });
+      imgEl.addEventListener('dblclick', () => {
+        triggerHeartBurst();
+        toggleLike(true);
+      });
+
+      slide.appendChild(imgEl);
+    }
+
+    track.appendChild(slide);
+
+    if (isCarousel) {
+      const dot = h('span', { className: `carousel-dot${i === 0 ? ' active' : ''}` });
+      dotEls.push(dot);
+      dotsWrap.appendChild(dot);
+    }
+  }
+
+  let prevArrow = null;
+  let nextArrow = null;
+
+  function syncCarouselIndicators(idx) {
+    activeSlide = idx;
+    if (counterPill) counterPill.textContent = `${idx + 1}/${mediaItems.length}`;
+    dotEls.forEach((d, i) => d.classList.toggle('active', i === idx));
+    if (prevArrow) prevArrow.style.display = idx > 0 ? 'flex' : 'none';
+    if (nextArrow) nextArrow.style.display = idx < mediaItems.length - 1 ? 'flex' : 'none';
+  }
+
+  if (isCarousel) {
+    track.addEventListener('scroll', () => {
+      const w = track.clientWidth || 1;
+      const idx = Math.round(track.scrollLeft / w);
+      if (idx !== activeSlide && idx >= 0 && idx < mediaItems.length) {
+        syncCarouselIndicators(idx);
+      }
+    });
+
+    prevArrow = h(
+      'button',
+      {
+        type: 'button',
+        className: 'carousel-arrow prev',
+        style: { display: 'none' },
+        onClick: (e) => {
+          e.stopPropagation();
+          const target = Math.max(0, activeSlide - 1);
+          track.scrollTo({ left: target * track.clientWidth, behavior: 'smooth' });
+        },
+      },
+      icons.chevronLeft(16)
+    );
+    nextArrow = h(
+      'button',
+      {
+        type: 'button',
+        className: 'carousel-arrow next',
+        onClick: (e) => {
+          e.stopPropagation();
+          const target = Math.min(mediaItems.length - 1, activeSlide + 1);
+          track.scrollTo({ left: target * track.clientWidth, behavior: 'smooth' });
+        },
+      },
+      icons.chevronRight(16)
+    );
+  }
+
+  const mediaWrap = h(
+    'div',
+    { className: 'post-media-wrap' },
+    track,
+    counterPill,
+    prevArrow,
+    nextArrow,
+    heartBurst
+  );
+
+  // Inline comment composer
+  const commentInput = h('input', {
+    type: 'text',
+    placeholder: 'Add a comment...',
+    maxLength: 500,
+  });
+  const postCommentBtn = h('button', { type: 'submit', disabled: true }, 'Post');
+  commentInput.addEventListener('input', () => {
+    postCommentBtn.disabled = !commentInput.value.trim();
+  });
+
+  const inlineCommentForm = h(
+    'form',
+    {
+      className: 'post-inline-comment',
+      onSubmit: async (e) => {
+        e.preventDefault();
+        const text = commentInput.value.trim();
+        if (!text) return;
+        postCommentBtn.disabled = true;
+        try {
+          const res = await api.post(`/api/posts/${post.id}/comments`, { text });
+          commentInput.value = '';
+          post.comments_count = res.comments_count;
+          post.preview_comments = [...(post.preview_comments || []), res.comment].slice(-2);
+          syncCommentsUi();
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          postCommentBtn.disabled = !commentInput.value.trim();
+        }
+      },
+    },
+    commentInput,
+    postCommentBtn
+  );
+
+  syncLikesUi();
+  syncSaveUi();
+  syncCaptionUi();
+  syncCommentsUi();
+
+  return h(
+    'article',
+    { className: 'post-card' },
+    h(
+      'div',
+      { className: 'post-header' },
+      h(
+        'div',
+        { className: 'post-author' },
+        h(
+          'button',
+          { type: 'button', onClick: () => openProfile(post.author.username) },
+          renderAvatar(post.author.avatar_url, 32, {
+            ring: Boolean(post.author.has_active_story),
+            seen: post.author.has_active_story && !post.author.has_unseen_story,
+          })
+        ),
+        h(
+          'div',
+          { className: 'post-author-meta' },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center' } },
+            renderUsernameLabel(post.author, openProfile),
+            followInlineBtn
+          ),
+          locationSpan
+        )
+      ),
+      moreBtn
+    ),
+    mediaWrap,
+    dotsWrap,
+    h(
+      'div',
+      { className: 'post-actions' },
+      h(
+        'div',
+        { className: 'post-actions-left' },
+        likeBtn,
+        h(
+          'button',
+          { type: 'button', className: 'action-icon-btn', ariaLabel: 'Comments', onClick: openComments },
+          icons.comment(24)
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'action-icon-btn',
+            ariaLabel: 'Share post',
+            onClick: () => openSharePostModal(post),
+          },
+          icons.send(24)
+        )
+      ),
+      saveBtn
+    ),
+    h(
+      'div',
+      { className: 'post-body' },
+      likesText,
+      captionBox,
+      commentsLink,
+      previewCommentsBox,
+      h('div', { className: 'post-time' }, formatRelativeTime(post.created_at))
+    ),
+    inlineCommentForm
+  );
+}

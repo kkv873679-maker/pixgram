@@ -1,0 +1,293 @@
+import { api } from '../api.js';
+import { openCommentsModal, openSharePostModal } from '../components/modals.js';
+import { resolveUrl } from '../config.js';
+import { icons } from '../icons.js';
+import { navigate, openProfile, store } from '../state.js';
+import {
+  formatCount,
+  h,
+  renderAvatar,
+  renderVerifiedBadge,
+  showToast,
+} from '../utils.js';
+
+export function renderReelsView() {
+  let isMuted = true;
+  const container = h('div', { className: 'reels-container' });
+  container.appendChild(
+    h('div', { className: 'empty-state', style: { color: '#fff' } }, 'Loading Reels...')
+  );
+
+  async function loadReels() {
+    try {
+      const data = await api.get('/api/posts?mode=reels&limit=30');
+      container.innerHTML = '';
+      if (!data.posts.length) {
+        container.appendChild(
+          h(
+            'div',
+            { className: 'empty-state', style: { color: '#fff' } },
+            icons.reels(false, 42),
+            h('h3', { style: { color: '#fff' } }, 'No Reels yet'),
+            h('p', {}, 'Upload a short video to start the Reels feed!'),
+            h(
+              'button',
+              { type: 'button', className: 'btn btn-primary', onClick: () => navigate('/create') },
+              'Upload Reel'
+            )
+          )
+        );
+        return;
+      }
+
+      const videos = [];
+      const observer =
+        'IntersectionObserver' in window
+          ? new IntersectionObserver(
+              (entries) => {
+                for (const entry of entries) {
+                  const vid = entry.target;
+                  if (entry.isIntersecting) {
+                    vid.muted = isMuted;
+                    vid.play().catch(() => {});
+                  } else {
+                    vid.pause();
+                  }
+                }
+              },
+              { root: container, threshold: 0.7 }
+            )
+          : null;
+
+      for (const post of data.posts) {
+        const videoEl = h('video', {
+          src: resolveUrl(post.media_url),
+          className: 'reel-video',
+          loop: true,
+          muted: isMuted,
+          playsInline: true,
+          preload: 'metadata',
+        });
+        videos.push(videoEl);
+
+        const progressFill = h('div', { className: 'reel-progress-fill' });
+        const progressBar = h('div', { className: 'reel-progress-bar' }, progressFill);
+        videoEl.addEventListener('timeupdate', () => {
+          if (videoEl.duration && Number.isFinite(videoEl.duration)) {
+            progressFill.style.width = `${(videoEl.currentTime / videoEl.duration) * 100}%`;
+          }
+        });
+
+        const playIndicator = h(
+          'div',
+          { className: 'reel-play-indicator', style: { display: 'none' } },
+          icons.play(28)
+        );
+        const heartBurst = h('div', { className: 'heart-burst' }, icons.heart(true, 86));
+
+        const likeCountSpan = h('span', {}, formatCount(post.likes_count));
+        const likeIconWrap = h('span', {}, icons.heart(post.is_liked, 28));
+        const likeBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: `reel-rail-btn${post.is_liked ? ' liked' : ''}`,
+          },
+          likeIconWrap,
+          likeCountSpan
+        );
+
+        async function setLike(forceLike = false) {
+          if (forceLike && post.is_liked) return;
+          const nextLiked = forceLike ? true : !post.is_liked;
+          try {
+            const res = nextLiked
+              ? await api.post(`/api/posts/${post.id}/like`)
+              : await api.del(`/api/posts/${post.id}/like`);
+            post.is_liked = res.is_liked;
+            post.likes_count = res.likes_count;
+            likeBtn.classList.toggle('liked', post.is_liked);
+            likeIconWrap.innerHTML = '';
+            likeIconWrap.appendChild(icons.heart(post.is_liked, 28));
+            likeCountSpan.textContent = formatCount(post.likes_count);
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        }
+
+        likeBtn.addEventListener('click', () => setLike(false));
+
+        let lastTap = 0;
+        let singleTapTimer = null;
+        videoEl.addEventListener('click', () => {
+          const now = Date.now();
+          if (now - lastTap < 280) {
+            clearTimeout(singleTapTimer);
+            heartBurst.classList.remove('animate');
+            void heartBurst.offsetWidth;
+            heartBurst.classList.add('animate');
+            setLike(true);
+          } else {
+            singleTapTimer = setTimeout(() => {
+              if (videoEl.paused) {
+                videoEl.play().catch(() => {});
+                playIndicator.style.display = 'none';
+              } else {
+                videoEl.pause();
+                playIndicator.style.display = 'flex';
+              }
+            }, 220);
+          }
+          lastTap = now;
+        });
+
+        const commentCountSpan = h('span', {}, formatCount(post.comments_count));
+        const commentBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'reel-rail-btn',
+            onClick: () =>
+              openCommentsModal(post, {
+                onCountChange: (count) => {
+                  post.comments_count = count;
+                  commentCountSpan.textContent = formatCount(count);
+                },
+              }),
+          },
+          icons.comment(26),
+          commentCountSpan
+        );
+
+        const saveIconWrap = h('span', {}, icons.bookmark(post.is_saved, 25));
+        const saveBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'reel-rail-btn',
+            onClick: async () => {
+              try {
+                const res = post.is_saved
+                  ? await api.del(`/api/posts/${post.id}/save`)
+                  : await api.post(`/api/posts/${post.id}/save`);
+                post.is_saved = res.is_saved;
+                saveIconWrap.innerHTML = '';
+                saveIconWrap.appendChild(icons.bookmark(post.is_saved, 25));
+                showToast(post.is_saved ? 'Saved Reel' : 'Removed from saved');
+              } catch (err) {
+                showToast(err.message, true);
+              }
+            },
+          },
+          saveIconWrap
+        );
+
+        const muteBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'reel-rail-btn',
+            onClick: () => {
+              isMuted = !isMuted;
+              for (const v of videos) v.muted = isMuted;
+              document.querySelectorAll('.reel-mute-icon').forEach((el) => {
+                el.innerHTML = '';
+                el.appendChild(isMuted ? icons.volumeOff(22) : icons.volumeOn(22));
+              });
+            },
+          },
+          h('span', { className: 'reel-mute-icon' }, isMuted ? icons.volumeOff(22) : icons.volumeOn(22))
+        );
+
+        const isSelf = store.user && store.user.id === post.user_id;
+        const followBtn =
+          !isSelf && !post.author.is_following
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'reel-follow-btn',
+                  onClick: async () => {
+                    try {
+                      const res = await api.post(
+                        `/api/users/${encodeURIComponent(post.author.username)}/follow`
+                      );
+                      post.author.is_following = res.is_following;
+                      followBtn.textContent = 'Following';
+                      followBtn.disabled = true;
+                    } catch (err) {
+                      showToast(err.message, true);
+                    }
+                  },
+                },
+                'Follow'
+              )
+            : null;
+
+        const slide = h(
+          'section',
+          { className: 'reel-slide' },
+          videoEl,
+          h('div', { className: 'reel-scrim' }),
+          playIndicator,
+          heartBurst,
+          h(
+            'div',
+            { className: 'reel-overlay-bottom' },
+            h(
+              'div',
+              { className: 'reel-author-row' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { display: 'flex', alignItems: 'center', gap: '8px', color: '#fff', fontWeight: 700 },
+                  onClick: () => openProfile(post.author.username),
+                },
+                renderAvatar(post.author.avatar_url, 34),
+                post.author.username,
+                post.author.is_verified ? renderVerifiedBadge() : null
+              ),
+              followBtn
+            ),
+            post.caption ? h('div', { style: { fontSize: '14px' } }, post.caption) : null,
+            h(
+              'div',
+              { className: 'reel-audio-pill' },
+              icons.music(13),
+              `Original audio • @${post.author.username}`
+            )
+          ),
+          h(
+            'div',
+            { className: 'reel-actions-rail' },
+            likeBtn,
+            commentBtn,
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'reel-rail-btn',
+                onClick: () => openSharePostModal(post),
+              },
+              icons.send(25),
+              h('span', {}, 'Share')
+            ),
+            saveBtn,
+            muteBtn
+          ),
+          progressBar
+        );
+
+        container.appendChild(slide);
+        if (observer) observer.observe(videoEl);
+      }
+    } catch (err) {
+      container.innerHTML = '';
+      container.appendChild(h('div', { className: 'empty-state', style: { color: '#fff' } }, err.message));
+    }
+  }
+
+  loadReels();
+  return container;
+}

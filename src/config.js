@@ -1,0 +1,40 @@
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+function getConfig(overrides = {}) {
+  const dataDir = overrides.dataDir || process.env.PIXGRAM_DATA_DIR || path.join(ROOT_DIR, 'data');
+  const uploadDir = overrides.uploadDir || process.env.PIXGRAM_UPLOAD_DIR || path.join(ROOT_DIR, 'uploads');
+
+  let defaultDbPath = path.join(dataDir, 'pixgram.db');
+  const legacyDbPath = path.join(dataDir, 'vibegram.db');
+  if (!overrides.dbPath && !process.env.PIXGRAM_DB_PATH) {
+    if (!fs.existsSync(defaultDbPath) && fs.existsSync(legacyDbPath)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.renameSync(legacyDbPath, defaultDbPath);
+    }
+  }
+
+  const dbPath = overrides.dbPath || process.env.PIXGRAM_DB_PATH || defaultDbPath;
+  const port = Number(overrides.port ?? process.env.PORT ?? 3000);
+  const host = overrides.host || process.env.HOST || '0.0.0.0';
+
+  return {
+    appName: 'PixGram',
+    rootDir: ROOT_DIR,
+    publicDir: path.join(ROOT_DIR, 'public'),
+    dataDir,
+    uploadDir,
+    dbPath,
+    port,
+    host,
+    corsOrigin: overrides.corsOrigin || process.env.CORS_ORIGIN || '',
+    cookieSecure: overrides.cookieSecure || process.env.COOKIE_SECURE || 'auto',
+    maxUploadBytes: overrides.maxUploadBytes || 40 * 1024 * 1024, // 40 MB (supports carousels & reels)
+    sessionTtlMs: 30 * 24 * 60 * 60 * 1000, // 30 days
+    cookieName: 'pg_session',
+  };
+}
+
+module.exports = { getConfig, ROOT_DIR };

@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: pixgram
+    runtime: node
+    plan: free
+    buildCommand: "echo 'Zero-dependency Node 22+ app'"
+    startCommand: "node server.js"
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: auto
+      # For persistent SQLite & uploads across restarts on a paid Render plan,
+      # change `plan: free` to `plan: starter`, uncomment the disk section below,
+      # and point PIXGRAM_DATA_DIR / PIXGRAM_UPLOAD_DIR / PIXGRAM_DB_PATH to /var/data/pixgram.
+      - key: PIXGRAM_DATA_DIR
+        value: ./data
+      - key: PIXGRAM_UPLOAD_DIR
+        value: ./uploads
+      - key: PIXGRAM_DB_PATH
+        value: ./data/pixgram.db
+    # disk:
+    #   name: pixgram-storage
+    #   mountPath: /var/data/pixgram
+    #   sizeGB: 2

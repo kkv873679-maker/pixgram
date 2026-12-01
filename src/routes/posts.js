@@ -1,0 +1,336 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { toPlain, toPlainAll } = require('../db');
+const {
+  HttpError,
+  sendJson,
+  readJsonBody,
+  readMultipartForm,
+} = require('../utils/http');
+const { sanitizeText, validateMediaFile } = require('../utils/validate');
+const {
+  requireAuth,
+  createNotification,
+  POST_SELECT_BASE,
+  enrichPosts,
+} = require('./helpers');
+
+async function handlePostRoutes(ctx) {
+  const { req, res, db, config, pathOnly, method, query, user } = ctx;
+
+  if (method === 'GET' && pathOnly === '/api/posts') {
+    const mode = query.get('mode') || 'all';
+    const q = String(query.get('q') || '').trim().toLowerCase();
+    const limit = Math.min(Math.max(Number(query.get('limit') || 30), 1), 60);
+    const offset = Math.max(Number(query.get('offset') || 0), 0);
+    const viewerId = user?.id || 0;
+    const visibility =
+      '(u.is_private = 0 OR p.user_id = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id))';
+
+    let rows;
+    if (q) {
+      const pattern = `%${q}%`;
+      rows = db
+        .prepare(
+          `${POST_SELECT_BASE}
+           WHERE ${visibility}
+             AND (LOWER(p.caption) LIKE ? OR LOWER(p.location) LIKE ? OR LOWER(u.username) LIKE ?)
+           ORDER BY p.created_at DESC
+           LIMIT ? OFFSET ?`
+        )
+        .all(viewerId, viewerId, pattern, pattern, pattern, limit, offset);
+    } else if (mode === 'following' && viewerId) {
+      rows = db
+        .prepare(
+          `${POST_SELECT_BASE}
+           WHERE p.user_id = ?
+              OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id)
+           ORDER BY p.created_at DESC
+           LIMIT ? OFFSET ?`
+        )
+        .all(viewerId, viewerId, limit, offset);
+    } else if (mode === 'reels') {
+      rows = db
+        .prepare(
+          `${POST_SELECT_BASE}
+           WHERE p.media_type = 'video' AND ${visibility}
+           ORDER BY p.created_at DESC
+           LIMIT ? OFFSET ?`
+        )
+        .all(viewerId, viewerId, limit, offset);
+    } else {
+      rows = db
+        .prepare(
+          `${POST_SELECT_BASE}
+           WHERE ${visibility}
+           ORDER BY p.created_at DESC
+           LIMIT ? OFFSET ?`
+        )
+        .all(viewerId, viewerId, limit, offset);
+    }
+
+    sendJson(res, 200, { posts: enrichPosts(db, rows, viewerId) });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/posts') {
+    const me = requireAuth(ctx);
+    const { fields, files, fileLists } = await readMultipartForm(req, config.maxUploadBytes);
+    const rawFiles =
+      (fileLists?.media && fileLists.media.length > 0 && fileLists.media) ||
+      (files.media ? [files.media] : []);
+
+    if (rawFiles.length === 0) {
+      throw new HttpError(400, 'At least one media file is required');
+    }
+    if (rawFiles.length > 10) {
+      throw new HttpError(400, 'Maximum 10 media items per carousel post');
+    }
+
+    const validated = [];
+    for (const file of rawFiles) {
+      const check = validateMediaFile(file, { allowVideo: true });
+      if (check.error) {
+        throw new HttpError(400, check.error);
+      }
+      validated.push({ file, ...check });
+    }
+
+    const caption = sanitizeText(fields.caption, 2200);
+    const location = sanitizeText(fields.location, 100);
+
+    fs.mkdirSync(config.uploadDir, { recursive: true });
+    const savedItems = [];
+    for (const item of validated) {
+      const filename = `post_${crypto.randomUUID()}${item.ext}`;
+      fs.writeFileSync(path.join(config.uploadDir, filename), item.file.data);
+      savedItems.push({
+        mediaUrl: `/uploads/${filename}`,
+        mediaType: item.mediaType,
+      });
+    }
+
+    const now = Date.now();
+    const info = db
+      .prepare(
+        `INSERT INTO posts (user_id, media_url, media_type, caption, location, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(me.id, savedItems[0].mediaUrl, savedItems[0].mediaType, caption, location, now);
+
+    const postId = Number(info.lastInsertRowid);
+    const insertMedia = db.prepare(
+      'INSERT INTO post_media (post_id, media_url, media_type, position) VALUES (?, ?, ?, ?)'
+    );
+    savedItems.forEach((item, idx) => {
+      insertMedia.run(postId, item.mediaUrl, item.mediaType, idx);
+    });
+
+    const createdRow = db.prepare(`${POST_SELECT_BASE} WHERE p.id = ?`).get(postId);
+    const [post] = enrichPosts(db, [createdRow], me.id);
+
+    sendJson(res, 201, { post });
+    return true;
+  }
+
+  // Delete comment: DELETE /api/comments/:commentId
+  const commentDeleteMatch = pathOnly.match(/^\/api\/comments\/(\d+)$/);
+  if (commentDeleteMatch && method === 'DELETE') {
+    const me = requireAuth(ctx);
+    const commentId = Number(commentDeleteMatch[1]);
+    const commentRow = toPlain(
+      db
+        .prepare(
+          `SELECT c.id, c.user_id, c.post_id, p.user_id AS post_owner_id
+           FROM comments c
+           JOIN posts p ON p.id = c.post_id
+           WHERE c.id = ?`
+        )
+        .get(commentId)
+    );
+
+    if (!commentRow) {
+      throw new HttpError(404, 'Comment not found');
+    }
+    if (commentRow.user_id !== me.id && commentRow.post_owner_id !== me.id) {
+      throw new HttpError(403, 'You cannot delete this comment');
+    }
+
+    db.prepare('DELETE FROM comments WHERE id = ?').run(commentId);
+    const countRow = db
+      .prepare('SELECT COUNT(*) AS count FROM comments WHERE post_id = ?')
+      .get(commentRow.post_id);
+    sendJson(res, 200, { ok: true, comments_count: Number(countRow?.count || 0) });
+    return true;
+  }
+
+  // Match /api/posts/:id[/action]
+  const match = pathOnly.match(/^\/api\/posts\/(\d+)(?:\/(like|save|comments))?$/);
+  if (!match) return false;
+
+  const postId = Number(match[1]);
+  const subRoute = match[2] || null;
+
+  const postRow = toPlain(db.prepare(`${POST_SELECT_BASE} WHERE p.id = ?`).get(postId));
+  if (!postRow) {
+    throw new HttpError(404, 'Post not found');
+  }
+
+  if (!subRoute && method === 'GET') {
+    const [post] = enrichPosts(db, [postRow], user?.id || 0);
+    const comments = toPlainAll(
+      db
+        .prepare(
+          `SELECT c.id, c.post_id, c.user_id, c.text, c.created_at, u.username, u.full_name, u.avatar_url, u.is_verified
+           FROM comments c
+           JOIN users u ON u.id = c.user_id
+           WHERE c.post_id = ?
+           ORDER BY c.created_at ASC`
+        )
+        .all(postId)
+    ).map((c) => ({ ...c, is_verified: Boolean(c.is_verified) }));
+
+    sendJson(res, 200, { post, comments });
+    return true;
+  }
+
+  if (!subRoute && method === 'PUT') {
+    const me = requireAuth(ctx);
+    if (postRow.user_id !== me.id) {
+      throw new HttpError(403, 'You can only edit your own posts');
+    }
+    const body = await readJsonBody(req);
+    const caption = body.caption !== undefined ? sanitizeText(body.caption, 2200) : postRow.caption;
+    const location = body.location !== undefined ? sanitizeText(body.location, 100) : postRow.location;
+    db.prepare('UPDATE posts SET caption = ?, location = ? WHERE id = ?').run(caption, location, postId);
+    const updatedRow = db.prepare(`${POST_SELECT_BASE} WHERE p.id = ?`).get(postId);
+    const [post] = enrichPosts(db, [updatedRow], me.id);
+    sendJson(res, 200, { post });
+    return true;
+  }
+
+  if (!subRoute && method === 'DELETE') {
+    const me = requireAuth(ctx);
+    if (postRow.user_id !== me.id) {
+      throw new HttpError(403, 'You can only delete your own posts');
+    }
+    const mediaItems = toPlainAll(
+      db.prepare('SELECT media_url FROM post_media WHERE post_id = ?').all(postId)
+    );
+    const urlsToRemove = new Set([postRow.media_url, ...mediaItems.map((m) => m.media_url)]);
+    db.prepare('DELETE FROM posts WHERE id = ?').run(postId);
+    for (const url of urlsToRemove) {
+      if (url && url.startsWith('/uploads/')) {
+        const filePath = path.join(config.uploadDir, path.basename(url));
+        fs.rmSync(filePath, { force: true });
+      }
+    }
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  if (subRoute === 'like' && (method === 'POST' || method === 'DELETE')) {
+    const me = requireAuth(ctx);
+    if (method === 'POST') {
+      db.prepare('INSERT OR IGNORE INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)').run(
+        me.id,
+        postId,
+        Date.now()
+      );
+      createNotification(db, {
+        recipientId: postRow.user_id,
+        actorId: me.id,
+        type: 'like',
+        postId,
+      });
+    } else {
+      db.prepare('DELETE FROM likes WHERE user_id = ? AND post_id = ?').run(me.id, postId);
+    }
+
+    const countRow = db.prepare('SELECT COUNT(*) AS count FROM likes WHERE post_id = ?').get(postId);
+    sendJson(res, 200, {
+      is_liked: method === 'POST',
+      likes_count: Number(countRow?.count || 0),
+    });
+    return true;
+  }
+
+  if (subRoute === 'save' && (method === 'POST' || method === 'DELETE')) {
+    const me = requireAuth(ctx);
+    if (method === 'POST') {
+      db.prepare('INSERT OR IGNORE INTO saves (user_id, post_id, created_at) VALUES (?, ?, ?)').run(
+        me.id,
+        postId,
+        Date.now()
+      );
+    } else {
+      db.prepare('DELETE FROM saves WHERE user_id = ? AND post_id = ?').run(me.id, postId);
+    }
+    sendJson(res, 200, { is_saved: method === 'POST' });
+    return true;
+  }
+
+  if (subRoute === 'comments' && method === 'GET') {
+    const comments = toPlainAll(
+      db
+        .prepare(
+          `SELECT c.id, c.post_id, c.user_id, c.text, c.created_at, u.username, u.full_name, u.avatar_url, u.is_verified
+           FROM comments c
+           JOIN users u ON u.id = c.user_id
+           WHERE c.post_id = ?
+           ORDER BY c.created_at ASC`
+        )
+        .all(postId)
+    ).map((c) => ({ ...c, is_verified: Boolean(c.is_verified) }));
+
+    sendJson(res, 200, { comments });
+    return true;
+  }
+
+  if (subRoute === 'comments' && method === 'POST') {
+    const me = requireAuth(ctx);
+    const body = await readJsonBody(req);
+    const text = sanitizeText(body.text, 500);
+    if (!text) {
+      throw new HttpError(400, 'Comment cannot be empty');
+    }
+
+    const now = Date.now();
+    const info = db
+      .prepare('INSERT INTO comments (post_id, user_id, text, created_at) VALUES (?, ?, ?, ?)')
+      .run(postId, me.id, text, now);
+
+    createNotification(db, {
+      recipientId: postRow.user_id,
+      actorId: me.id,
+      type: 'comment',
+      postId,
+      commentText: text.slice(0, 120),
+    });
+
+    const created = toPlain(
+      db
+        .prepare(
+          `SELECT c.id, c.post_id, c.user_id, c.text, c.created_at, u.username, u.full_name, u.avatar_url, u.is_verified
+           FROM comments c
+           JOIN users u ON u.id = c.user_id
+           WHERE c.id = ?`
+        )
+        .get(Number(info.lastInsertRowid))
+    );
+    const countRow = db
+      .prepare('SELECT COUNT(*) AS count FROM comments WHERE post_id = ?')
+      .get(postId);
+
+    sendJson(res, 201, {
+      comment: { ...created, is_verified: Boolean(created.is_verified) },
+      comments_count: Number(countRow?.count || 0),
+    });
+    return true;
+  }
+
+  return false;
+}
+
+module.exports = { handlePostRoutes };

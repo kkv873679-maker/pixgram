@@ -1,0 +1,476 @@
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createApp } = require('../src/app');
+
+function makeMultipartBody(fields, files) {
+  const boundary = '----PixGramTestBoundary987654';
+  const chunks = [];
+
+  for (const [name, value] of Object.entries(fields || {})) {
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+        'utf8'
+      )
+    );
+  }
+
+  for (const [name, fileOrList] of Object.entries(files || {})) {
+    const list = Array.isArray(fileOrList) ? fileOrList : [fileOrList];
+    for (const file of list) {
+      chunks.push(
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${file.filename}"\r\nContent-Type: ${file.contentType}\r\n\r\n`,
+          'utf8'
+        )
+      );
+      chunks.push(file.data);
+      chunks.push(Buffer.from('\r\n', 'utf8'));
+    }
+  }
+
+  chunks.push(Buffer.from(`--${boundary}--\r\n`, 'utf8'));
+  return {
+    boundary,
+    body: Buffer.concat(chunks),
+  };
+}
+
+class CookieClient {
+  constructor(baseUrl) {
+    this.baseUrl = baseUrl;
+    this.cookie = '';
+  }
+
+  async request(urlPath, options = {}) {
+    const headers = { ...(options.headers || {}) };
+    if (this.cookie) headers.Cookie = this.cookie;
+
+    const res = await fetch(`${this.baseUrl}${urlPath}`, {
+      ...options,
+      headers,
+    });
+
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) {
+      const pair = setCookie.split(';')[0];
+      if (pair.endsWith('=')) {
+        this.cookie = '';
+      } else {
+        this.cookie = pair;
+      }
+    }
+
+    const text = await res.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    return { status: res.status, headers: res.headers, text, json };
+  }
+}
+
+const SAMPLE_PNG = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+  'hex'
+);
+
+const SAMPLE_MP4 = Buffer.from('000000146674797069736f6d0000020069736f6d', 'hex');
+
+describe('PixGram Full-Stack API v2', () => {
+  let app;
+  let baseUrl;
+  let tmpDir;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixgram-test-'));
+    app = createApp({
+      port: 0,
+      host: '127.0.0.1',
+      dbPath: path.join(tmpDir, 'test.db'),
+      uploadDir: path.join(tmpDir, 'uploads'),
+      dataDir: tmpDir,
+      seed: true,
+    });
+
+    await new Promise((resolve) => {
+      app.server.listen(0, '127.0.0.1', resolve);
+    });
+    const addr = app.server.address();
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('serves health endpoint, seeded demo users, stories, highlights, and notes', async () => {
+    const client = new CookieClient(baseUrl);
+    const health = await client.request('/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.json.ok, true);
+    assert.equal(health.json.app, 'PixGram');
+
+    const login = await client.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'aarav_clicks', password: 'vibegram123' }),
+    });
+    assert.equal(login.status, 200);
+    assert.equal(login.json.user.username, 'aarav_clicks');
+
+    const stories = await client.request('/api/stories');
+    assert.equal(stories.status, 200);
+    assert.ok(stories.json.groups.length >= 3);
+
+    const highlights = await client.request('/api/users/aarav_clicks/highlights');
+    assert.equal(highlights.status, 200);
+    assert.ok(highlights.json.highlights.length >= 2);
+
+    const notes = await client.request('/api/messages/notes');
+    assert.equal(notes.status, 200);
+    assert.ok(notes.json.notes.length >= 3);
+  });
+
+  it('registers users, edits profile & avatar, and enforces file validation', async () => {
+    const client = new CookieClient(baseUrl);
+    const reg = await client.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'maya_photo',
+        email: 'maya@example.com',
+        password: 'password123',
+        full_name: 'Maya Rao',
+      }),
+    });
+    assert.equal(reg.status, 201);
+
+    const dup = await client.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'maya_photo',
+        email: 'maya2@example.com',
+        password: 'password123',
+      }),
+    });
+    assert.equal(dup.status, 409);
+
+    const badForm = makeMultipartBody(
+      { full_name: 'Maya Updated' },
+      { avatar: { filename: 'evil.png', contentType: 'image/png', data: Buffer.from('<script>alert(1)</script>') } }
+    );
+    const badAvatarRes = await client.request('/api/users/me', {
+      method: 'PUT',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${badForm.boundary}` },
+      body: badForm.body,
+    });
+    assert.equal(badAvatarRes.status, 400);
+
+    const okForm = makeMultipartBody(
+      { full_name: 'Maya Updated', bio: 'Hello PixGram!', website: 'maya.art' },
+      { avatar: { filename: 'avatar.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const okRes = await client.request('/api/users/me', {
+      method: 'PUT',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${okForm.boundary}` },
+      body: okForm.body,
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.json.user.bio, 'Hello PixGram!');
+  });
+
+  it('supports multi-photo Carousels, Edit Post, Reels Range 206, Stories, Highlights, DM Notes, Reactions & Media', async () => {
+    const author = new CookieClient(baseUrl);
+    await author.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'creator_one',
+        email: 'c1@example.com',
+        password: 'password123',
+      }),
+    });
+
+    // Multi-photo Carousel post (2 images)
+    const carouselForm = makeMultipartBody(
+      { caption: 'Carousel trip', location: 'Manali' },
+      {
+        media: [
+          { filename: 'slide1.png', contentType: 'image/png', data: SAMPLE_PNG },
+          { filename: 'slide2.png', contentType: 'image/png', data: SAMPLE_PNG },
+        ],
+      }
+    );
+    const postRes = await author.request('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${carouselForm.boundary}` },
+      body: carouselForm.body,
+    });
+    assert.equal(postRes.status, 201);
+    const postId = postRes.json.post.id;
+    assert.equal(postRes.json.post.media.length, 2);
+
+    // Edit post caption & location
+    const editRes = await author.request(`/api/posts/${postId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ caption: 'Updated carousel!', location: 'Kasol' }),
+    });
+    assert.equal(editRes.status, 200);
+    assert.equal(editRes.json.post.caption, 'Updated carousel!');
+    assert.equal(editRes.json.post.location, 'Kasol');
+
+    // Reel video upload & Range 206 streaming
+    const vidForm = makeMultipartBody(
+      { caption: 'My first reel' },
+      { media: { filename: 'clip.mp4', contentType: 'video/mp4', data: SAMPLE_MP4 } }
+    );
+    const reelRes = await author.request('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${vidForm.boundary}` },
+      body: vidForm.body,
+    });
+    assert.equal(reelRes.status, 201);
+    const rangeRes = await fetch(`${baseUrl}${reelRes.json.post.media_url}`, {
+      headers: { Range: 'bytes=0-3' },
+    });
+    assert.equal(rangeRes.status, 206);
+
+    // Create Story & Highlight
+    const storyForm = makeMultipartBody(
+      { caption_text: 'Live from mountains!' },
+      { media: { filename: 'story.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const storyRes = await author.request('/api/stories', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${storyForm.boundary}` },
+      body: storyForm.body,
+    });
+    assert.equal(storyRes.status, 201);
+    const storyId = storyRes.json.story.id;
+
+    const hlForm = makeMultipartBody(
+      { title: 'Trips' },
+      { media: { filename: 'hl.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const hlRes = await author.request('/api/highlights', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${hlForm.boundary}` },
+      body: hlForm.body,
+    });
+    assert.equal(hlRes.status, 201);
+    assert.equal(hlRes.json.highlight.title, 'Trips');
+
+    // Second user interacts with story, post, notes, and DM
+    const fan = new CookieClient(baseUrl);
+    await fan.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'fan_two',
+        email: 'f2@example.com',
+        password: 'password123',
+      }),
+    });
+
+    // View story & reply to story
+    const viewRes = await fan.request(`/api/stories/${storyId}/view`, { method: 'POST' });
+    assert.equal(viewRes.status, 200);
+    assert.equal(viewRes.json.views_count, 1);
+
+    const viewersList = await author.request(`/api/stories/${storyId}/viewers`);
+    assert.equal(viewersList.status, 200);
+    assert.equal(viewersList.json.viewers[0].username, 'fan_two');
+
+    const storyReply = await fan.request(`/api/stories/${storyId}/reply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Love this story!' }),
+    });
+    assert.equal(storyReply.status, 201);
+
+    // Note create & fetch
+    const noteRes = await fan.request('/api/messages/notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Exploring PixGram!' }),
+    });
+    assert.equal(noteRes.status, 201);
+
+    // DM media upload + message reaction
+    const dmMediaForm = makeMultipartBody(
+      { text: 'Look at this photo' },
+      { media: { filename: 'dm.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const dmMediaRes = await fan.request('/api/messages/with/creator_one', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${dmMediaForm.boundary}` },
+      body: dmMediaForm.body,
+    });
+    assert.equal(dmMediaRes.status, 201);
+    assert.ok(dmMediaRes.json.message.media_url.startsWith('/uploads/'));
+
+    const msgId = dmMediaRes.json.message.id;
+    const reactRes = await author.request(`/api/messages/${msgId}/react`, { method: 'POST' });
+    assert.equal(reactRes.status, 200);
+    assert.equal(reactRes.json.is_liked, true);
+
+    const thread = await author.request('/api/messages/with/fan_two');
+    assert.equal(thread.status, 200);
+    assert.equal(thread.json.messages.length, 2);
+    assert.equal(thread.json.messages[0].shared_story.id, storyId);
+    assert.equal(thread.json.messages[1].is_liked, true);
+
+    // Author deletes own post & story
+    assert.equal((await author.request(`/api/posts/${postId}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await author.request(`/api/stories/${storyId}`, { method: 'DELETE' })).status, 200);
+  });
+
+  it('supports Private Accounts & Follow Requests, Vanish Chat, Voice Notes, WebRTC Call Signaling, and PixAI', async () => {
+    const alice = new CookieClient(baseUrl);
+    await alice.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'alice_priv', email: 'alice@example.com', password: 'password123' }),
+    });
+
+    // Switch Alice to private account & create a post
+    const privRes = await alice.request('/api/users/me', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_private: true }),
+    });
+    assert.equal(privRes.status, 200);
+    assert.equal(privRes.json.user.is_private, true);
+
+    const postForm = makeMultipartBody(
+      { caption: 'Secret mountain photo' },
+      { media: { filename: 'p.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    await alice.request('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${postForm.boundary}` },
+      body: postForm.body,
+    });
+
+    const bob = new CookieClient(baseUrl);
+    await bob.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'bob_caller', email: 'bob@example.com', password: 'password123' }),
+    });
+
+    // Bob cannot see Alice's posts before follow approval
+    const lockedProfile = await bob.request('/api/users/alice_priv');
+    assert.equal(lockedProfile.status, 200);
+    assert.equal(lockedProfile.json.user.can_view_posts, false);
+    assert.equal(lockedProfile.json.posts.length, 0);
+
+    // Bob sends follow request -> pending
+    const reqFollow = await bob.request('/api/users/alice_priv/follow', { method: 'POST' });
+    assert.equal(reqFollow.status, 200);
+    assert.equal(reqFollow.json.is_following, false);
+    assert.equal(reqFollow.json.has_pending_request, true);
+
+    // Alice sees pending request in notifications and accepts
+    const notifs = await alice.request('/api/notifications');
+    assert.equal(notifs.status, 200);
+    assert.equal(notifs.json.follow_requests.length, 1);
+    assert.equal(notifs.json.follow_requests[0].actor.username, 'bob_caller');
+
+    const acceptRes = await alice.request('/api/users/follow-requests/bob_caller/accept', { method: 'POST' });
+    assert.equal(acceptRes.status, 200);
+
+    // Bob can now see Alice's post!
+    const unlockedProfile = await bob.request('/api/users/alice_priv');
+    assert.equal(unlockedProfile.json.user.can_view_posts, true);
+    assert.equal(unlockedProfile.json.posts.length, 1);
+
+    // Typing indicator sets true while typing, then clears on message send
+    await bob.request('/api/messages/with/alice_priv/typing', { method: 'POST' });
+    const typingThread = await alice.request('/api/messages/with/bob_caller');
+    assert.equal(typingThread.json.peer_is_typing, true);
+
+    // Vanish mode private chat + voice note (.ogg)
+    const vanishMsg = await bob.request('/api/messages/with/alice_priv', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Top secret vanish msg', is_vanish: true }),
+    });
+    assert.equal(vanishMsg.status, 201);
+    assert.equal(vanishMsg.json.message.is_vanish, true);
+
+    const SAMPLE_OGG = Buffer.from('4f67675300020000000000000000', 'hex');
+    const voiceForm = makeMultipartBody(
+      { is_vanish: 'false' },
+      { media: { filename: 'voice.ogg', contentType: 'audio/ogg', data: SAMPLE_OGG } }
+    );
+    const voiceRes = await bob.request('/api/messages/with/alice_priv', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${voiceForm.boundary}` },
+      body: voiceForm.body,
+    });
+    assert.equal(voiceRes.status, 201);
+    assert.equal(voiceRes.json.message.media_type, 'audio');
+
+    const aliceThread = await alice.request('/api/messages/with/bob_caller');
+    assert.equal(aliceThread.json.messages.length, 2);
+    assert.equal(aliceThread.json.peer_is_typing, false);
+
+    const clearVanish = await alice.request('/api/messages/with/bob_caller/vanish', { method: 'DELETE' });
+    assert.equal(clearVanish.status, 200);
+    assert.equal(clearVanish.json.cleared, 1);
+
+    // WebRTC Call Signaling
+    const sigRes = await bob.request('/api/calls/signal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target_username: 'alice_priv',
+        call_id: 'call_test_1',
+        call_type: 'video',
+        signal_type: 'ringing',
+      }),
+    });
+    assert.equal(sigRes.status, 201);
+
+    const pollAlice = await alice.request('/api/calls/poll');
+    assert.equal(pollAlice.status, 200);
+    assert.equal(pollAlice.json.signals.length, 1);
+    assert.equal(pollAlice.json.signals[0].signal_type, 'ringing');
+    assert.equal(pollAlice.json.signals[0].caller.username, 'bob_caller');
+
+    // Consumed signals should not repeat
+    const pollAlice2 = await alice.request('/api/calls/poll');
+    assert.equal(pollAlice2.json.signals.length, 0);
+
+    // PixAI Assistant + Caption Mode
+    const aiChat = await bob.request('/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Trending posts dikhao', mode: 'chat' }),
+    });
+    assert.equal(aiChat.status, 201);
+    assert.ok(aiChat.json.reply.length > 10);
+
+    const aiCaption = await bob.request('/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'sunset mountains', mode: 'caption' }),
+    });
+    assert.equal(aiCaption.status, 200);
+    assert.ok(aiCaption.json.reply.includes('#'));
+
+    const aiHistory = await bob.request('/api/ai/messages');
+    assert.equal(aiHistory.status, 200);
+    assert.equal(aiHistory.json.messages.length, 2);
+  });
+});

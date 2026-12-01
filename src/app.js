@@ -1,0 +1,187 @@
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { getConfig } = require('./config');
+const { createDatabase } = require('./db');
+const { seedIfEmpty } = require('./seed');
+const { getSessionUser, parseCookies } = require('./utils/auth');
+const {
+  HttpError,
+  sendJson,
+  resolveSafePath,
+  serveFileWithRanges,
+} = require('./utils/http');
+const { handleAuthRoutes } = require('./routes/auth');
+const { handleUserRoutes } = require('./routes/users');
+const { handlePostRoutes } = require('./routes/posts');
+const { handleStoryRoutes } = require('./routes/stories');
+const { handleNotificationRoutes } = require('./routes/notifications');
+const { handleMessageRoutes } = require('./routes/messages');
+const { handleCallRoutes } = require('./routes/calls');
+const { handleAiRoutes } = require('./routes/ai');
+
+function createApp(overrides = {}) {
+  const config = getConfig(overrides);
+  fs.mkdirSync(config.uploadDir, { recursive: true });
+
+  const db = createDatabase(config.dbPath);
+  if (overrides.seed !== false) {
+    seedIfEmpty(db);
+  }
+
+  const routeHandlers = [
+    handleAuthRoutes,
+    handleUserRoutes,
+    handlePostRoutes,
+    handleStoryRoutes,
+    handleNotificationRoutes,
+    handleMessageRoutes,
+    handleCallRoutes,
+    handleAiRoutes,
+  ];
+
+  function applyCorsHeaders(req, res) {
+    if (!config.corsOrigin) return;
+    const origin = req.headers.origin;
+    if (config.corsOrigin === '*' && origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+    } else if (config.corsOrigin !== '*') {
+      res.setHeader('Access-Control-Allow-Origin', config.corsOrigin);
+    }
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  }
+
+  async function handleRequest(req, res) {
+    const method = (req.method || 'GET').toUpperCase();
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    const pathOnly = parsedUrl.pathname;
+    const query = parsedUrl.searchParams;
+
+    applyCorsHeaders(req, res);
+
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (method === 'GET' && pathOnly === '/api/health') {
+      sendJson(res, 200, { ok: true, app: config.appName, timestamp: Date.now() });
+      return;
+    }
+
+    if (pathOnly.startsWith('/api/')) {
+      const cookies = parseCookies(req.headers.cookie);
+      const sessionToken = cookies[config.cookieName] || null;
+      const user = getSessionUser(db, sessionToken);
+      const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+      const isSecure =
+        config.cookieSecure === 'true' ||
+        (config.cookieSecure === 'auto' && proto === 'https');
+
+      const ctx = {
+        req,
+        res,
+        db,
+        config,
+        pathOnly,
+        method,
+        query,
+        sessionToken,
+        user,
+        isSecure,
+      };
+
+      for (const handler of routeHandlers) {
+        const handled = await handler(ctx);
+        if (handled) return;
+      }
+
+      throw new HttpError(404, 'API endpoint not found');
+    }
+
+    if (method !== 'GET' && method !== 'HEAD') {
+      throw new HttpError(405, 'Method not allowed');
+    }
+
+    if (pathOnly === '/PixGram-v5.apk') {
+      const apkPath = path.join(config.rootDir, 'dist', 'PixGram-v5.apk');
+      if (fs.existsSync(apkPath)) {
+        res.setHeader('Content-Disposition', 'attachment; filename="PixGram-v5.apk"');
+        serveFileWithRanges(req, res, apkPath);
+        return;
+      }
+    }
+
+    if (pathOnly.startsWith('/uploads/')) {
+      const relPath = pathOnly.slice('/uploads/'.length);
+      const filePath = resolveSafePath(config.uploadDir, relPath);
+      if (filePath && serveFileWithRanges(req, res, filePath, { immutable: true })) {
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('File not found');
+      return;
+    }
+
+    const publicSubPath = pathOnly === '/' ? 'index.html' : pathOnly.slice(1);
+    const publicFile = resolveSafePath(config.publicDir, publicSubPath);
+    if (publicFile && serveFileWithRanges(req, res, publicFile)) {
+      return;
+    }
+
+    if (!path.extname(pathOnly)) {
+      const indexFile = path.join(config.publicDir, 'index.html');
+      if (serveFileWithRanges(req, res, indexFile)) {
+        return;
+      }
+    }
+
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+  }
+
+  const server = http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      if (err instanceof HttpError) {
+        if (req.url && req.url.startsWith('/api/')) {
+          sendJson(res, err.status, { error: err.message });
+        } else {
+          res.writeHead(err.status, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(err.message);
+        }
+        return;
+      }
+      console.error('Unhandled request error:', err);
+      if (req.url && req.url.startsWith('/api/')) {
+        sendJson(res, 500, { error: 'Internal server error' });
+      } else {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Internal server error');
+      }
+    });
+  });
+
+  function close() {
+    return new Promise((resolve) => {
+      server.close(() => {
+        try {
+          db.close();
+        } catch {
+          // ignore close errors
+        }
+        resolve();
+      });
+    });
+  }
+
+  return { server, db, config, close };
+}
+
+module.exports = { createApp };

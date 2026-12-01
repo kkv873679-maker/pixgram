@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PixGram</string>
+    <!-- Change this to your deployed public HTTPS URL (e.g. https://pixgram.onrender.com) before public release -->
+    <string name="server_url">http://127.0.0.1:3000</string>
+</resources>
