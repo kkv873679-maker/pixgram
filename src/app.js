@@ -113,6 +113,11 @@ function createApp(overrides = {}) {
         serveFileWithRanges(req, res, apkPath);
         return;
       }
+      res.writeHead(302, {
+        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.apk',
+      });
+      res.end();
+      return;
     }
 
     if (pathOnly.startsWith('/uploads/')) {
