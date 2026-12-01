@@ -14,11 +14,10 @@ import {
 const EXPLORE_CHIPS = [
   { label: 'All', q: '' },
   { label: 'Reels', mode: 'reels' },
-  { label: '#goldenhour', q: 'goldenhour' },
-  { label: 'Mumbai', q: 'mumbai' },
-  { label: 'Travel', q: 'manali' },
-  { label: 'Coffee', q: 'latte' },
-  { label: 'Art & Tech', q: 'studio' },
+  { label: 'Travel', q: 'travel' },
+  { label: 'Music', q: 'music' },
+  { label: 'Vlogs', q: 'vlog' },
+  { label: 'Photography', q: 'photo' },
 ];
 
 export function renderExploreView() {
@@ -28,7 +27,7 @@ export function renderExploreView() {
   const searchInput = h('input', {
     type: 'search',
     className: 'search-input',
-    placeholder: 'Search accounts, places, or Ask PixAI...',
+    placeholder: 'Search real people, places, or posts...',
   });
 
   const searchRow = h(
@@ -86,39 +85,45 @@ export function renderExploreView() {
     const q = typedQ || chipQ;
     try {
       const [usersData, postsData] = await Promise.all([
-        typedQ ? api.get(`/api/users/search?q=${encodeURIComponent(typedQ)}&limit=8`) : Promise.resolve({ users: [] }),
+        api.get(`/api/users/search?q=${encodeURIComponent(typedQ)}&limit=12`),
         api.get(`/api/posts?mode=${encodeURIComponent(mode)}&q=${encodeURIComponent(q)}&limit=45`),
       ]);
 
       usersSlot.innerHTML = '';
-      if (typedQ && usersData.users.length) {
+      const otherUsers = (usersData.users || []).filter((u) => !u.is_self);
+      if (otherUsers.length > 0) {
         const list = h('div', { className: 'user-list-card' });
-        for (const u of usersData.users) {
-          const followBtn = !u.is_self
-            ? h(
-                'button',
-                {
-                  type: 'button',
-                  className: `btn btn-sm ${u.is_following || u.has_pending_request ? 'btn-secondary' : 'btn-primary'}`,
-                  onClick: async (e) => {
-                    e.stopPropagation();
-                    try {
-                      const active = u.is_following || u.has_pending_request;
-                      const res = active
-                        ? await api.del(`/api/users/${encodeURIComponent(u.username)}/follow`)
-                        : await api.post(`/api/users/${encodeURIComponent(u.username)}/follow`);
-                      u.is_following = res.is_following;
-                      u.has_pending_request = Boolean(res.has_pending_request);
-                      followBtn.textContent = u.is_following ? 'Following' : u.has_pending_request ? 'Requested' : 'Follow';
-                      followBtn.className = `btn btn-sm ${u.is_following || u.has_pending_request ? 'btn-secondary' : 'btn-primary'}`;
-                    } catch (err) {
-                      showToast(err.message, true);
-                    }
-                  },
-                },
-                u.is_following ? 'Following' : 'Follow'
-              )
-            : null;
+        list.appendChild(
+          h(
+            'div',
+            { style: { padding: '10px 14px', fontWeight: 700, fontSize: '13px', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-subtle)' } },
+            typedQ ? 'Accounts' : 'People on PixGram'
+          )
+        );
+        for (const u of otherUsers) {
+          const followBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: `btn btn-sm ${u.is_following || u.has_pending_request ? 'btn-secondary' : 'btn-primary'}`,
+              onClick: async (e) => {
+                e.stopPropagation();
+                try {
+                  const active = u.is_following || u.has_pending_request;
+                  const res = active
+                    ? await api.del(`/api/users/${encodeURIComponent(u.username)}/follow`)
+                    : await api.post(`/api/users/${encodeURIComponent(u.username)}/follow`);
+                  u.is_following = res.is_following;
+                  u.has_pending_request = Boolean(res.has_pending_request);
+                  followBtn.textContent = u.is_following ? 'Following' : u.has_pending_request ? 'Requested' : 'Follow';
+                  followBtn.className = `btn btn-sm ${u.is_following || u.has_pending_request ? 'btn-secondary' : 'btn-primary'}`;
+                } catch (err) {
+                  showToast(err.message, true);
+                }
+              },
+            },
+            u.is_following ? 'Following' : 'Follow'
+          );
 
           list.appendChild(
             h(
@@ -149,7 +154,20 @@ export function renderExploreView() {
       gridSlot.innerHTML = '';
       if (!postsData.posts.length) {
         gridSlot.appendChild(
-          h('div', { className: 'empty-state' }, icons.search(36), h('h3', {}, 'No results found'))
+          h(
+            'div',
+            { className: 'empty-state' },
+            icons.search(36),
+            h('h3', {}, typedQ ? 'No matching posts' : 'No public posts yet'),
+            h('p', {}, typedQ ? 'Try a different keyword.' : 'Share a photo or reel to appear in Explore!'),
+            !typedQ
+              ? h(
+                  'button',
+                  { type: 'button', className: 'btn btn-primary', onClick: () => navigate('/create') },
+                  'Create First Post'
+                )
+              : null
+          )
         );
         return;
       }

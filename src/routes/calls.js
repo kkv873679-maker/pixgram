@@ -6,7 +6,7 @@ const { requireAuth } = require('./helpers');
 const VALID_SIGNALS = new Set(['ringing', 'offer', 'answer', 'ice', 'accept', 'reject', 'hangup']);
 
 async function handleCallRoutes(ctx) {
-  const { req, res, db, pathOnly, method } = ctx;
+  const { req, res, db, pathOnly, method, query } = ctx;
 
   if (method === 'POST' && pathOnly === '/api/calls/signal') {
     const me = requireAuth(ctx);
@@ -46,6 +46,7 @@ async function handleCallRoutes(ctx) {
   if (method === 'GET' && pathOnly === '/api/calls/poll') {
     const me = requireAuth(ctx);
     const now = Date.now();
+    const peek = query.get('peek') === '1';
 
     // Clean signals older than 2 minutes
     db.prepare('DELETE FROM call_signals WHERE created_at < ?').run(now - 2 * 60 * 1000);
@@ -64,7 +65,7 @@ async function handleCallRoutes(ctx) {
         .all(me.id)
     );
 
-    if (rows.length > 0) {
+    if (!peek && rows.length > 0) {
       const ids = rows.map((r) => r.id);
       const placeholders = ids.map(() => '?').join(',');
       db.prepare(`UPDATE call_signals SET consumed = 1 WHERE id IN (${placeholders})`).run(...ids);

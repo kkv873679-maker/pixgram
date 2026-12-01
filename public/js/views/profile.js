@@ -305,14 +305,33 @@ export function renderProfileView(usernameParam) {
         ),
         u.is_self
           ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'icon-btn',
-                title: 'Main Menu & Settings',
-                onClick: () => openMainMenuModal({ onPrivacyChanged: loadProfile }),
-              },
-              icons.menu(22)
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: '4px' } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-secondary btn-sm',
+                  style: { color: 'var(--danger)' },
+                  onClick: async () => {
+                    await api.post('/api/auth/logout');
+                    setAuthData({ user: null, badges: { unread_notifications: 0, unread_messages: 0 } });
+                    navigate('/login', { replace: true });
+                  },
+                },
+                icons.logout(15),
+                'Log out'
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'icon-btn',
+                  title: 'Main Menu & Settings',
+                  onClick: () => openMainMenuModal({ onPrivacyChanged: loadProfile }),
+                },
+                icons.menu(22)
+              )
             )
           : null
       ),

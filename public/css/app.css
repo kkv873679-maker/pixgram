@@ -2102,3 +2102,39 @@ img, video {
 .chip-row::-webkit-scrollbar {
   display: none;
 }
+
+/* Clean & Neat UI Polish */
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.auth-card {
+  box-shadow: var(--shadow-sm);
+  border-radius: 16px;
+}
+
+.welcome-card {
+  margin: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.mobile-topbar {
+  backdrop-filter: blur(12px);
+}

@@ -665,6 +665,44 @@ export function openMainMenuModal({ onPrivacyChanged } = {}) {
     'div',
     { className: 'menu-list' },
     h(
+      'div',
+      {
+        className: 'user-row',
+        style: {
+          padding: '10px 12px',
+          background: 'var(--surface-hover)',
+          borderRadius: '12px',
+          marginBottom: '8px',
+        },
+      },
+      h(
+        'div',
+        { className: 'user-row-left' },
+        renderAvatar(me.avatar_url, 40),
+        h(
+          'div',
+          { style: { minWidth: 0 } },
+          h('div', { style: { fontWeight: 700 } }, `@${me.username}`),
+          h('div', { className: 'user-row-sub' }, me.email || me.full_name)
+        )
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-danger btn-sm',
+          onClick: async () => {
+            await api.post('/api/auth/logout');
+            closeModal();
+            setAuthData({ user: null, badges: { unread_notifications: 0, unread_messages: 0 } });
+            navigate('/login', { replace: true });
+          },
+        },
+        icons.logout(15),
+        'Log out'
+      )
+    ),
+    h(
       'button',
       {
         type: 'button',
@@ -761,23 +799,7 @@ export function openMainMenuModal({ onPrivacyChanged } = {}) {
           h('span', { className: 'menu-item-left' }, icons.download(20), 'Install PixGram App'),
           icons.chevronRight(16)
         )
-      : null,
-    h(
-      'button',
-      {
-        type: 'button',
-        className: 'menu-item-btn',
-        style: { color: 'var(--danger)' },
-        onClick: async () => {
-          await api.post('/api/auth/logout');
-          closeModal();
-          setAuthData({ user: null, badges: { unread_notifications: 0, unread_messages: 0 } });
-          navigate('/login', { replace: true });
-        },
-      },
-      h('span', { className: 'menu-item-left' }, icons.logout(20), `Log out (@${me.username})`),
-      null
-    )
+      : null
   );
 
   createModalShell('Main Menu & Settings', menu);

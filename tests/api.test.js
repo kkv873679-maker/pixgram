@@ -110,32 +110,50 @@ describe('PixGram Full-Stack API v2', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('serves health endpoint, seeded demo users, stories, highlights, and notes', async () => {
+  it('starts clean with zero fake demo users and supports Gmail signup & email login', async () => {
     const client = new CookieClient(baseUrl);
     const health = await client.request('/api/health');
     assert.equal(health.status, 200);
     assert.equal(health.json.ok, true);
     assert.equal(health.json.app, 'PixGram');
 
-    const login = await client.request('/api/auth/login', {
+    const cfg = await client.request('/api/auth/config');
+    assert.equal(cfg.status, 200);
+    assert.equal(cfg.json.google_enabled, false);
+
+    // No fake demo users or posts exist on clean startup
+    const usersRes = await client.request('/api/users/search?q=');
+    assert.equal(usersRes.status, 200);
+    assert.equal(usersRes.json.users.length, 0);
+
+    const postsRes = await client.request('/api/posts');
+    assert.equal(postsRes.status, 200);
+    assert.equal(postsRes.json.posts.length, 0);
+
+    // Sign up with Gmail without manually providing username -> auto-derived
+    const regGmail = await client.request('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: 'aarav_clicks', password: 'vibegram123' }),
+      body: JSON.stringify({
+        email: 'Rahul.Sharma@gmail.com',
+        password: 'password123',
+        full_name: 'Rahul Sharma',
+      }),
     });
-    assert.equal(login.status, 200);
-    assert.equal(login.json.user.username, 'aarav_clicks');
+    assert.equal(regGmail.status, 201);
+    assert.equal(regGmail.json.user.username, 'rahul.sharma');
+    assert.equal(regGmail.json.user.email, 'rahul.sharma@gmail.com');
 
-    const stories = await client.request('/api/stories');
-    assert.equal(stories.status, 200);
-    assert.ok(stories.json.groups.length >= 3);
+    await client.request('/api/auth/logout', { method: 'POST' });
 
-    const highlights = await client.request('/api/users/aarav_clicks/highlights');
-    assert.equal(highlights.status, 200);
-    assert.ok(highlights.json.highlights.length >= 2);
-
-    const notes = await client.request('/api/messages/notes');
-    assert.equal(notes.status, 200);
-    assert.ok(notes.json.notes.length >= 3);
+    // Log back in using Gmail address
+    const emailLogin = await client.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'rahul.sharma@gmail.com', password: 'password123' }),
+    });
+    assert.equal(emailLogin.status, 200);
+    assert.equal(emailLogin.json.user.username, 'rahul.sharma');
   });
 
   it('registers users, edits profile & avatar, and enforces file validation', async () => {
@@ -441,6 +459,11 @@ describe('PixGram Full-Stack API v2', () => {
       }),
     });
     assert.equal(sigRes.status, 201);
+
+    // Background peek does not consume the signal
+    const peekAlice = await alice.request('/api/calls/poll?peek=1');
+    assert.equal(peekAlice.status, 200);
+    assert.equal(peekAlice.json.signals.length, 1);
 
     const pollAlice = await alice.request('/api/calls/poll');
     assert.equal(pollAlice.status, 200);

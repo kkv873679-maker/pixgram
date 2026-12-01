@@ -2,11 +2,21 @@ package app.pixgram.mobile;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -18,16 +28,37 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
 public class MainActivity extends Activity {
     private static final int FILE_CHOOSER_CODE = 1001;
     private static final int PERMISSION_REQUEST_CODE = 1002;
+    private static final int NOTIF_PERM_CODE = 1003;
     private static final String PREFS_NAME = "pixgram_prefs";
     private static final String KEY_SERVER_URL = "server_url";
+    private static final String CALL_CHANNEL_ID = "pixgram_calls";
+    private static final int CALL_NOTIF_ID = 4201;
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
     private String currentServerUrl;
+
+    private volatile boolean isInForeground = true;
+    private volatile String activeBgCallId = null;
+    private ScheduledExecutorService bgScheduler;
+    private Ringtone activeRingtone;
+    private Vibrator vibrator;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -35,6 +66,10 @@ public class MainActivity extends Activity {
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         currentServerUrl = prefs.getString(KEY_SERVER_URL, getString(R.string.server_url));
+        vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+
+        createCallNotificationChannel();
+        requestPostNotificationsIfNeeded();
 
         webView = new WebView(this);
         setContentView(webView);
@@ -111,6 +146,212 @@ public class MainActivity extends Activity {
         });
 
         webView.loadUrl(currentServerUrl);
+        startBackgroundCallPoller();
+    }
+
+    private void requestPostNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIF_PERM_CODE);
+            }
+        }
+    }
+
+    private void createCallNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(
+                    CALL_CHANNEL_ID,
+                    "Incoming Calls",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Incoming PixGram voice and video calls");
+            channel.enableVibration(true);
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) nm.createNotificationChannel(channel);
+        }
+    }
+
+    private void startBackgroundCallPoller() {
+        if (bgScheduler != null) return;
+        bgScheduler = Executors.newSingleThreadScheduledExecutor();
+        bgScheduler.scheduleWithFixedDelay(() -> {
+            if (isInForeground) return;
+            try {
+                pollCallsInBackground();
+            } catch (Exception ignored) {
+            }
+        }, 3, 3, TimeUnit.SECONDS);
+    }
+
+    private void pollCallsInBackground() throws Exception {
+        String base = currentServerUrl;
+        if (base == null || base.isEmpty()) return;
+        String cookie = CookieManager.getInstance().getCookie(base);
+        if (cookie == null || cookie.isEmpty()) return;
+
+        URL url = new URL(base + "/api/calls/poll?peek=1");
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(4000);
+        conn.setReadTimeout(4000);
+        conn.setRequestProperty("Cookie", cookie);
+
+        if (conn.getResponseCode() != 200) {
+            conn.disconnect();
+            return;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+        }
+        conn.disconnect();
+
+        JSONObject root = new JSONObject(sb.toString());
+        JSONArray signals = root.optJSONArray("signals");
+        if (signals == null || signals.length() == 0) {
+            if (activeBgCallId != null) {
+                stopNativeRingtoneAndNotification();
+            }
+            return;
+        }
+
+        String latestRingCallId = null;
+        String callerName = null;
+        String callType = "video";
+        boolean cancelled = false;
+
+        for (int i = 0; i < signals.length(); i++) {
+            JSONObject sig = signals.getJSONObject(i);
+            String sigType = sig.optString("signal_type", "");
+            String cid = sig.optString("call_id", "");
+            if ("ringing".equals(sigType)) {
+                latestRingCallId = cid;
+                callType = sig.optString("call_type", "video");
+                JSONObject caller = sig.optJSONObject("caller");
+                callerName = caller != null ? caller.optString("username", "Someone") : "Someone";
+            } else if (cid.equals(activeBgCallId) && ("hangup".equals(sigType) || "reject".equals(sigType))) {
+                cancelled = true;
+            }
+        }
+
+        if (cancelled) {
+            stopNativeRingtoneAndNotification();
+            return;
+        }
+
+        if (latestRingCallId != null && !latestRingCallId.equals(activeBgCallId)) {
+            activeBgCallId = latestRingCallId;
+            triggerNativeRingtoneAndNotification(callerName, callType);
+        } else if (activeBgCallId != null && activeRingtone != null && !activeRingtone.isPlaying()) {
+            try {
+                activeRingtone.play();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void triggerNativeRingtoneAndNotification(String callerName, String callType) {
+        try {
+            Uri ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            activeRingtone = RingtoneManager.getRingtone(getApplicationContext(), ringUri);
+            if (activeRingtone != null) {
+                if (Build.VERSION.SDK_INT >= 21) {
+                    activeRingtone.setAudioAttributes(
+                            new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                    );
+                }
+                activeRingtone.play();
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            if (vibrator != null && vibrator.hasVibrator()) {
+                long[] pattern = {0, 600, 300, 600, 900};
+                if (Build.VERSION.SDK_INT >= 26) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+                } else {
+                    vibrator.vibrate(pattern, 0);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            PendingIntent pi = PendingIntent.getActivity(this, 0, openIntent, piFlags);
+
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, CALL_CHANNEL_ID)
+                    : new Notification.Builder(this);
+
+            builder.setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle("Incoming " + ("audio".equals(callType) ? "Voice" : "Video") + " Call")
+                    .setContentText("@" + callerName + " is calling you on PixGram")
+                    .setCategory(Notification.CATEGORY_CALL)
+                    .setOngoing(true)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+
+            if (Build.VERSION.SDK_INT < 26) {
+                builder.setPriority(Notification.PRIORITY_MAX);
+            }
+
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.notify(CALL_NOTIF_ID, builder.build());
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopNativeRingtoneAndNotification() {
+        activeBgCallId = null;
+        try {
+            if (activeRingtone != null && activeRingtone.isPlaying()) {
+                activeRingtone.stop();
+            }
+            activeRingtone = null;
+        } catch (Exception ignored) {
+        }
+        try {
+            if (vibrator != null) vibrator.cancel();
+        } catch (Exception ignored) {
+        }
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(CALL_NOTIF_ID);
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        isInForeground = true;
+        if (webView != null) webView.onResume();
+        stopNativeRingtoneAndNotification();
+    }
+
+    @Override
+    protected void onPause() {
+        isInForeground = false;
+        super.onPause();
+        // Keep WebView timers alive if possible, and background poller handles incoming ringtones
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopNativeRingtoneAndNotification();
+        if (bgScheduler != null) bgScheduler.shutdownNow();
+        super.onDestroy();
     }
 
     private void showConnectionConfigPage() {
@@ -130,7 +371,7 @@ public class MainActivity extends Activity {
                 + ".primary{background:#0095f6;color:#fff;}.secondary{background:#1e293b;color:#e2e8f0;}"
                 + "</style></head><body><div class='card'>"
                 + "<h1>PixGram</h1>"
-                + "<p>Server se connect nahi ho paya:<br><b>" + safeUrl + "</b><br>Agar local server chal raha hai toh Retry karein, ya apna public server URL dalein:</p>"
+                + "<p>Could not connect to server:<br><b>" + safeUrl + "</b><br>Tap Retry if server is waking up, or set your Server URL:</p>"
                 + "<input id='u' type='url' value='" + safeUrl + "' placeholder='https://your-pixgram-url.com'>"
                 + "<button class='primary' onclick='PixGramNative.retry()'>Retry Connection</button>"
                 + "<button class='secondary' onclick='PixGramNative.setServerUrl(document.getElementById(\"u\").value)'>Save Server URL & Connect</button>"
@@ -140,6 +381,16 @@ public class MainActivity extends Activity {
     }
 
     private class PixGramBridge {
+        @JavascriptInterface
+        public boolean isInBackground() {
+            return !isInForeground;
+        }
+
+        @JavascriptInterface
+        public void stopRingtone() {
+            runOnUiThread(() -> stopNativeRingtoneAndNotification());
+        }
+
         @JavascriptInterface
         public void retry() {
             runOnUiThread(() -> webView.loadUrl(currentServerUrl));

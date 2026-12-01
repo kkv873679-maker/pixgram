@@ -238,32 +238,45 @@ export function renderFeedView() {
         postsSlot.appendChild(
           h(
             'div',
-            { className: 'empty-state' },
-            icons.camera(42),
-            h('h3', {}, feedMode === 'following' ? 'Your Following feed is quiet' : 'No posts yet'),
+            { className: 'empty-state welcome-card' },
+            icons.camera(44),
+            h('h3', {}, feedMode === 'following' ? 'Your Following feed is quiet' : 'Welcome to PixGram'),
             h(
               'p',
               {},
               feedMode === 'following'
-                ? 'Follow creators or switch to For You to discover posts.'
-                : 'Share the first photo or reel!'
+                ? 'Follow people on PixGram or switch to For You.'
+                : 'No posts yet — share your first photo or reel, or discover real people!'
             ),
             h(
-              'button',
-              {
-                type: 'button',
-                className: 'btn btn-primary',
-                onClick: () => {
-                  if (feedMode === 'following') {
-                    feedMode = 'all';
-                    renderTabs();
-                    loadFeed();
-                  } else {
-                    navigate('/create');
-                  }
+              'div',
+              { style: { display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '12px' } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-primary',
+                  onClick: () => {
+                    if (feedMode === 'following') {
+                      feedMode = 'all';
+                      renderTabs();
+                      loadFeed();
+                    } else {
+                      navigate('/create');
+                    }
+                  },
                 },
-              },
-              feedMode === 'following' ? 'Explore For You' : 'Create Post'
+                feedMode === 'following' ? 'Explore For You' : 'Create Post'
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn btn-secondary',
+                  onClick: () => navigate('/explore'),
+                },
+                'Find People'
+              )
             )
           )
         );

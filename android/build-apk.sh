@@ -38,8 +38,8 @@ aapt2 link \
   --java "$GEN_JAVA" \
   --min-sdk-version 24 \
   --target-sdk-version 35 \
-  --version-code 6 \
-  --version-name "5.0.1" \
+  --version-code 7 \
+  --version-name "5.1.0" \
   "$RES_ZIP"
 
 echo "[3/5] Compiling Java sources..."

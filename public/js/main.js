@@ -8,6 +8,7 @@ import {
   applyTheme,
   navigate,
   refreshSession,
+  setAuthData,
   store,
   subscribe,
   toggleTheme,
@@ -228,6 +229,21 @@ function buildDesktopSidebar(section, notifCount, msgCount) {
       { className: 'sidebar-footer' },
       h(
         'button',
+        {
+          type: 'button',
+          className: 'sidebar-nav-btn',
+          style: { color: 'var(--danger)' },
+          onClick: async () => {
+            await api.post('/api/auth/logout');
+            setAuthData({ user: null, badges: { unread_notifications: 0, unread_messages: 0 } });
+            navigate('/login', { replace: true });
+          },
+        },
+        icons.logout(20),
+        h('span', {}, 'Log out')
+      ),
+      h(
+        'button',
         { type: 'button', className: 'sidebar-nav-btn', onClick: toggleTheme },
         store.theme === 'light' ? icons.moon(20) : icons.sun(20),
         h(
@@ -372,6 +388,15 @@ async function boot() {
     openPostDetailModal(sharedPostId);
   }
 
+  // Request Notification permission cleanly on first tap when logged in
+  const askNotifOnce = () => {
+    if (store.user && 'Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+    window.removeEventListener('pointerdown', askNotifOnce);
+  };
+  window.addEventListener('pointerdown', askNotifOnce, { passive: true });
+
   // Periodic unread badges check
   setInterval(() => {
     if (store.user && document.visibilityState === 'visible') {
@@ -379,9 +404,10 @@ async function boot() {
     }
   }, 15000);
 
-  // Incoming WebRTC Video/Voice call signal polling
+  // Incoming WebRTC Video/Voice call signal polling (works even if tab is in background)
   setInterval(async () => {
-    if (!store.user || document.visibilityState !== 'visible') return;
+    if (!store.user) return;
+    if (window.PixGramNative?.isInBackground && window.PixGramNative.isInBackground()) return;
     try {
       const res = await api.get('/api/calls/poll');
       if (res.signals && res.signals.length > 0) {
@@ -390,7 +416,7 @@ async function boot() {
     } catch {
       // ignore transient poll failures
     }
-  }, 2500);
+  }, 2000);
 }
 
 boot();
