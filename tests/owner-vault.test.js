@@ -983,4 +983,63 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('serves /api/reels/feed with startId ordering, owner Pexels/Pixabay key config, and no-zoom mobile viewport', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-reels-test-'));
+    const app = createApp({
+      dataDir: tmpDir,
+      seed: false,
+      autoRestore: false,
+      ownerPin: '749182',
+      disableExternalReels: true,
+    });
+    const srv = await startTestServer(app.server);
+
+    try {
+      const guest = new HttpClient(srv.baseUrl);
+      const htmlRes = await guest.req('/');
+      assert.equal(htmlRes.status, 200);
+      assert.match(htmlRes.text, /maximum-scale=1\.0,\s*minimum-scale=1\.0,\s*user-scalable=no/);
+
+      const owner = new HttpClient(srv.baseUrl);
+      const login = await owner.req('/api/owner/login', { method: 'POST', json: { pin: '749182' } });
+      owner.bearer = login.data.token;
+
+      const saveKeys = await owner.req('/api/owner/reels-settings', {
+        method: 'POST',
+        json: { pexelsApiKey: 'demo_pexels_123', pixabayApiKey: 'demo_pix_456' },
+      });
+      assert.equal(saveKeys.status, 200);
+      assert.equal(saveKeys.data.reelsSettings.pexelsConfigured, true);
+      assert.equal(saveKeys.data.reelsSettings.pixabayConfigured, true);
+
+      // Register creator and insert 2 video reels + 1 photo post
+      const creator = new HttpClient(srv.baseUrl);
+      const reg = await creator.req('/api/auth/register', {
+        method: 'POST',
+        json: { username: 'reel_creator', email: 'reelcreator@gmail.com', password: 'Password123' },
+      });
+      assert.equal(reg.status, 201);
+      const now = Date.now();
+      const ins = app.db.prepare(
+        `INSERT INTO posts (user_id, caption, media_url, media_type, location, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+      const photo = ins.run(reg.data.user.id, 'Photo post', '/seed/a.jpg', 'image', 'Aligarh', now - 3000);
+      const reel1 = ins.run(reg.data.user.id, 'First Reel', '/seed/r1.mp4', 'video', 'Aligarh', now - 2000);
+      const reel2 = ins.run(reg.data.user.id, 'Second Reel', '/seed/r2.mp4', 'video', 'Delhi', now - 1000);
+
+      // Default reels feed excludes image posts and puts startId first cleanly
+      const feedRes = await creator.req(`/api/reels/feed?category=following&startId=${Number(reel1.lastInsertRowid)}`);
+      assert.equal(feedRes.status, 200);
+      const ids = feedRes.data.reels.map((r) => Number(r.id));
+      assert.equal(ids.includes(Number(photo.lastInsertRowid)), false);
+      assert.equal(ids[0], Number(reel1.lastInsertRowid));
+      assert.ok(ids.includes(Number(reel2.lastInsertRowid)));
+    } finally {
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

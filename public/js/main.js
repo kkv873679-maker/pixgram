@@ -29,6 +29,7 @@ const appRoot = document.getElementById('app');
 
 let lastAuthState = null;
 let lastRenderedRoute = null;
+let lastRouteForceKey = 0;
 let activeCleanup = null;
 
 let shellNodes = null;
@@ -334,7 +335,10 @@ function renderApp() {
     appRoot.appendChild(shell);
   }
 
-  const routeChanged = store.route !== lastRenderedRoute || lastAuthState !== true;
+  const routeChanged =
+    store.route !== lastRenderedRoute ||
+    (store.routeForceKey || 0) !== lastRouteForceKey ||
+    lastAuthState !== true;
   if (routeChanged) {
     closeModal();
     if (activeCleanup) {
@@ -347,6 +351,7 @@ function renderApp() {
     }
     lastAuthState = true;
     lastRenderedRoute = store.route;
+    lastRouteForceKey = store.routeForceKey || 0;
 
     viewContainer.innerHTML = '';
     const viewNode = createRouteView(store.route);
@@ -361,6 +366,16 @@ function renderApp() {
 
 async function boot() {
   applyTheme(store.theme);
+
+  // Prevent accidental pinch-to-zoom / multi-touch browser zoom on mobile & WebView
+  document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches && e.touches.length > 1) e.preventDefault();
+    },
+    { passive: false }
+  );
 
   window.addEventListener('popstate', () => {
     store.route = window.location.pathname || '/';

@@ -92,6 +92,26 @@ function getOtpSettingsSummary(db, config) {
   };
 }
 
+function getEffectiveReelsConfig(db, config) {
+  const pick = (dbKey, cfgVal) => {
+    const fromDb = getOwnerSetting(db, dbKey);
+    return fromDb || (cfgVal ? String(cfgVal) : '');
+  };
+  return {
+    pexelsApiKey: pick('reels_pexels_key', config?.pexelsApiKey),
+    pixabayApiKey: pick('reels_pixabay_key', config?.pixabayApiKey),
+  };
+}
+
+function getReelsSettingsSummary(db, config) {
+  const eff = getEffectiveReelsConfig(db, config);
+  return {
+    pexelsConfigured: Boolean(eff.pexelsApiKey),
+    pixabayConfigured: Boolean(eff.pixabayApiKey),
+    wikimediaZeroKey: true,
+  };
+}
+
 module.exports = {
   getOwnerSetting,
   setOwnerSetting,
@@ -100,4 +120,6 @@ module.exports = {
   decryptForOwner,
   getEffectiveOtpConfig,
   getOtpSettingsSummary,
+  getEffectiveReelsConfig,
+  getReelsSettingsSummary,
 };

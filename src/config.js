@@ -57,6 +57,9 @@ function getConfig(overrides = {}) {
     twilioFromNumber: overrides.twilioFromNumber !== undefined ? overrides.twilioFromNumber : (process.env.TWILIO_FROM_NUMBER || ''),
     smsWebhookUrl: overrides.smsWebhookUrl !== undefined ? overrides.smsWebhookUrl : (process.env.SMS_WEBHOOK_URL || ''),
     smsWebhookSecret: overrides.smsWebhookSecret !== undefined ? overrides.smsWebhookSecret : (process.env.SMS_WEBHOOK_SECRET || ''),
+    pexelsApiKey: overrides.pexelsApiKey !== undefined ? overrides.pexelsApiKey : (process.env.PEXELS_API_KEY || ''),
+    pixabayApiKey: overrides.pixabayApiKey !== undefined ? overrides.pixabayApiKey : (process.env.PIXABAY_API_KEY || ''),
+    disableExternalReels: Boolean(overrides.disableExternalReels),
   };
 }
 

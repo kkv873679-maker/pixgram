@@ -12,6 +12,9 @@ export const store = {
   dmActivePeer: null,
   exploreQuery: '',
   pendingAudio: null,
+  activeReelId: null,
+  activeReelList: null,
+  routeForceKey: 0,
 };
 
 export function subscribe(fn) {
@@ -61,6 +64,19 @@ export function openProfile(username) {
 export function openMessagesWith(username) {
   store.dmActivePeer = username || null;
   navigate('/messages');
+}
+
+export function openReelsAt(postOrId, reelList = null) {
+  const id = typeof postOrId === 'object' && postOrId !== null ? postOrId.id : postOrId;
+  store.activeReelId = id || null;
+  store.activeReelList = Array.isArray(reelList) && reelList.length ? reelList : null;
+  store.routeForceKey = (store.routeForceKey || 0) + 1;
+  if (store.route === '/reels') {
+    notify();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    return;
+  }
+  navigate('/reels');
 }
 
 export async function refreshSession() {

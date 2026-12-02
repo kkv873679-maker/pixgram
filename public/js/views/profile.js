@@ -6,7 +6,7 @@ import {
   openFollowListModal,
   openMainMenuModal,
 } from '../components/modals.js';
-import { openPostDetailModal } from '../components/postDetailModal.js';
+import { openPostOrReel } from '../components/postDetailModal.js';
 import { openStoryViewer } from '../components/storyViewer.js';
 import { startCall } from '../components/videoCall.js';
 import { resolveUrl } from '../config.js';
@@ -161,6 +161,7 @@ export function renderProfileView(usernameParam) {
     }
 
     const grid = h('div', { className: 'media-grid' });
+    const reelItems = items.filter((p) => p.media_type === 'video');
     for (const post of items) {
       const isMulti = Array.isArray(post.media) && post.media.length > 1;
       const mediaEl =
@@ -185,7 +186,11 @@ export function renderProfileView(usernameParam) {
           {
             type: 'button',
             className: 'grid-tile',
-            onClick: () => openPostDetailModal(post.id, { onDeleted: () => loadProfile() }),
+            onClick: () =>
+              openPostOrReel(post, {
+                onDeleted: () => loadProfile(),
+                reelList: reelItems,
+              }),
           },
           mediaEl,
           topBadge,

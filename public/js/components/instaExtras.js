@@ -5,7 +5,7 @@ import { navigate, openProfile, store } from '../state.js';
 import { formatCount, h, renderAvatar, renderVerifiedBadge, showToast } from '../utils.js';
 import { closeModal, createModalShell } from './modals.js';
 import { claimAudioFocus, renderMusicCover, setupTrackAudio } from './musicPicker.js';
-import { openPostDetailModal } from './postDetailModal.js';
+import { openPostOrReel } from './postDetailModal.js';
 import { openStoryViewer } from './storyViewer.js';
 
 export async function openAudioPageModal(music) {
@@ -88,6 +88,7 @@ export async function openAudioPageModal(music) {
     else qs.set('title', music.title);
     const res = await api.get(`/api/posts/audio?${qs.toString()}`);
     const posts = res.posts || [];
+    const reelItems = posts.filter((x) => x.media_type === 'video');
     countLabel.textContent = `${formatCount(posts.length)} ${posts.length === 1 ? 'post' : 'posts'} using this audio`;
     for (const p of posts) {
       grid.appendChild(
@@ -96,7 +97,7 @@ export async function openAudioPageModal(music) {
           {
             type: 'button',
             className: 'grid-tile',
-            onClick: () => openPostDetailModal(p.id),
+            onClick: () => openPostOrReel(p, { reelList: reelItems }),
           },
           p.media_type === 'video'
             ? h('video', { src: resolveUrl(p.media_url), muted: true, preload: 'metadata' })
@@ -368,11 +369,12 @@ export async function openInsightsModal() {
     if (res.top_posts?.length) {
       body.appendChild(h('h4', { style: { margin: '14px 0 8px' } }, 'Top Content'));
       const topGrid = h('div', { className: 'media-grid' });
+      const topReels = res.top_posts.filter((x) => x.media_type === 'video');
       for (const p of res.top_posts) {
         topGrid.appendChild(
           h(
             'button',
-            { type: 'button', className: 'grid-tile', onClick: () => openPostDetailModal(p.id) },
+            { type: 'button', className: 'grid-tile', onClick: () => openPostOrReel(p, { reelList: topReels }) },
             p.media_type === 'video'
               ? h('video', { src: resolveUrl(p.media_url), muted: true })
               : h('img', { src: resolveUrl(p.media_url), alt: 'Top post' }),

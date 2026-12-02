@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no" />
   <title>PixGram Owner Panel · v5.0.01</title>
   <style>
     :root {
@@ -447,6 +447,21 @@
 
           <div class="panel">
             <div class="panel-header">
+              <h2 class="panel-title">Global World Reels API Keys (Optional HD)</h2>
+              <span id="reelsKeysPill" class="pill pill-green">Zero-Key Global: ON</span>
+            </div>
+            <p class="muted" style="margin-top:0;">
+              Bina kisi key ke bhi Wikimedia World Reels chalti hain. Zyada HD portrait Instagram-style reels ke liye free <strong>Pexels</strong> ya <strong>Pixabay</strong> API Key paste karein:
+            </p>
+            <form id="reelsKeysForm" class="stack">
+              <input id="inpPexelsKey" type="password" placeholder="Pexels Video API Key (optional)" />
+              <input id="inpPixabayKey" type="password" placeholder="Pixabay Video API Key (optional)" />
+              <button id="btnSaveReelsKeys" class="btn-primary" type="submit">Save Global Reels Keys</button>
+            </form>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
               <h2 class="panel-title">Private GitHub Vault & Old IDs</h2>
               <span id="vaultRepoBadge" class="pill">pixgram-vault</span>
             </div>
@@ -729,6 +744,12 @@
       if (otp.fast2smsRoute) $('selFast2SmsRoute').value = otp.fast2smsRoute;
 
       $('dlGateStatusPill').textContent = data.downloadCodeCustom ? 'Custom Code Set' : 'Protected by Owner PIN';
+
+      const rs = data.reelsSettings || {};
+      const activeExtra = [rs.pexelsConfigured ? 'Pexels HD' : '', rs.pixabayConfigured ? 'Pixabay HD' : ''].filter(Boolean);
+      $('reelsKeysPill').textContent = activeExtra.length ? `World + ${activeExtra.join(' + ')}` : 'Zero-Key Global: ON';
+      $('inpPexelsKey').placeholder = rs.pexelsConfigured ? 'Saved (leave blank to keep existing)' : 'Pexels Video API Key (optional)';
+      $('inpPixabayKey').placeholder = rs.pixabayConfigured ? 'Saved (leave blank to keep existing)' : 'Pixabay Video API Key (optional)';
 
       const totpOn = Boolean(data.totpEnabled);
       $('totpStatusPill').textContent = totpOn ? '2FA: ON (Protected)' : '2FA: OFF';
@@ -1155,6 +1176,30 @@ function doPost(e) {
 
     $('btnTestEmailOtp').addEventListener('click', () => runTestOtp('email'));
     $('btnTestSmsOtp').addEventListener('click', () => runTestOtp('sms'));
+
+    $('reelsKeysForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showGlobalAlert('');
+      const btn = $('btnSaveReelsKeys');
+      btn.disabled = true;
+      try {
+        const payload = {};
+        if ($('inpPexelsKey').value.trim()) payload.pexelsApiKey = $('inpPexelsKey').value.trim();
+        if ($('inpPixabayKey').value.trim()) payload.pixabayApiKey = $('inpPixabayKey').value.trim();
+        await api('/api/owner/reels-settings', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        $('inpPexelsKey').value = '';
+        $('inpPixabayKey').value = '';
+        await loadDashboard();
+        showGlobalAlert('Global Reels API keys saved!', 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     init().catch((err) => {
       showGateAlert(err.message || 'Failed to connect to server', 'err');

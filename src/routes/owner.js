@@ -17,6 +17,7 @@ const {
   decryptForOwner,
   getEffectiveOtpConfig,
   getOtpSettingsSummary,
+  getReelsSettingsSummary,
 } = require('../utils/ownerCrypto');
 const {
   getClientIp,
@@ -367,6 +368,7 @@ function getOwnerStatsPayload(db, config, githubStats) {
     downloadCodeCustom: dlCodeState.customConfigured,
     downloadCodeSource: dlCodeState.source,
     otpSettings: getOtpSettingsSummary(db, config),
+    reelsSettings: getReelsSettingsSummary(db, config),
     vault: {
       configured: Boolean(config.vaultToken),
       repo: config.vaultRepo,
@@ -786,6 +788,27 @@ async function handleOwnerRoutes(ctx) {
       emailConfigured: hasEmailProvider(eff),
       smsConfigured: hasSmsProvider(eff),
       otpSettings: getOtpSettingsSummary(db, config),
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/owner/reels-settings') {
+    requireOwnerAuth(req, db, config);
+    const body = await readJsonBody(req);
+    if (body.clearPexels) {
+      setOwnerSetting(db, 'reels_pexels_key', '');
+    } else if (body.pexelsApiKey) {
+      setOwnerSetting(db, 'reels_pexels_key', String(body.pexelsApiKey).trim());
+    }
+    if (body.clearPixabay) {
+      setOwnerSetting(db, 'reels_pixabay_key', '');
+    } else if (body.pixabayApiKey) {
+      setOwnerSetting(db, 'reels_pixabay_key', String(body.pixabayApiKey).trim());
+    }
+    scheduleVaultSync(db, config);
+    sendJson(res, 200, {
+      ok: true,
+      reelsSettings: getReelsSettingsSummary(db, config),
     });
     return true;
   }

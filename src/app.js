@@ -20,6 +20,7 @@ const { handleMessageRoutes } = require('./routes/messages');
 const { handleCallRoutes } = require('./routes/calls');
 const { handleAiRoutes } = require('./routes/ai');
 const { handleMusicRoutes } = require('./routes/music');
+const { handleReelsRoutes } = require('./routes/reels');
 const { handleOwnerRoutes, recordAppDownload } = require('./routes/owner');
 const { restoreVaultFromGitHub } = require('./utils/vault');
 const {
@@ -62,6 +63,7 @@ function createApp(overrides = {}) {
     handleCallRoutes,
     handleAiRoutes,
     handleMusicRoutes,
+    handleReelsRoutes,
     handleOwnerRoutes,
   ];
 

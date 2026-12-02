@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { openPostDetailModal } from '../components/postDetailModal.js';
+import { openPostOrReel } from '../components/postDetailModal.js';
 import { resolveUrl } from '../config.js';
 import { icons } from '../icons.js';
 import { navigate, openProfile } from '../state.js';
@@ -173,6 +173,7 @@ export function renderExploreView() {
       }
 
       const grid = h('div', { className: 'media-grid' });
+      const reelItems = postsData.posts.filter((p) => p.media_type === 'video');
       for (const post of postsData.posts) {
         const isMulti = Array.isArray(post.media) && post.media.length > 1;
         const mediaEl =
@@ -193,7 +194,11 @@ export function renderExploreView() {
             {
               type: 'button',
               className: 'grid-tile',
-              onClick: () => openPostDetailModal(post.id, { onDeleted: () => runSearch(searchInput.value.trim()) }),
+              onClick: () =>
+                openPostOrReel(post, {
+                  onDeleted: () => runSearch(searchInput.value.trim()),
+                  reelList: reelItems,
+                }),
             },
             mediaEl,
             topBadge,

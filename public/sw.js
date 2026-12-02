@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pixgram-shell-v5.0.01-r3';
+const CACHE_NAME = 'pixgram-shell-v5.0.01-r4';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
