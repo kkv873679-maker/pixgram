@@ -470,6 +470,28 @@
 
           <div class="panel">
             <div class="panel-header">
+              <h2 class="panel-title">Owner APK Download Gate</h2>
+              <span id="dlGateStatusPill" class="pill pill-green">Code Locked</span>
+            </div>
+            <p class="muted" style="margin-top:0;">
+              Sirf aapke liye private Owner APK download page (<code>/owner-download</code>). Bina secret code ke koi bhi download nahi kar sakta.
+            </p>
+            <div class="stack">
+              <div class="row-wrap">
+                <a class="btn btn-primary" href="/owner-download">Open Code-Locked APK Page</a>
+              </div>
+              <form id="dlGateCodeForm" class="stack" style="border-top:1px solid var(--border); padding-top:10px;">
+                <label class="muted">Set / Change APK Download Code (default: Owner PIN):</label>
+                <div class="row-wrap">
+                  <input id="inpDlGateCode" type="password" placeholder="Secret code (4+ chars)" minlength="4" maxlength="32" required style="flex:1;" />
+                  <button type="submit">Save Code</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
               <h2 class="panel-title">GitHub APK Release Downloads</h2>
               <span id="ghStatusPill" class="pill">Live</span>
             </div>
@@ -659,6 +681,8 @@
       $('inpFast2SmsKey').placeholder = otp.fast2smsConfigured ? 'Saved (leave blank to keep existing)' : 'Fast2SMS Authorization Key';
       if (otp.fast2smsRoute) $('selFast2SmsRoute').value = otp.fast2smsRoute;
 
+      $('dlGateStatusPill').textContent = data.downloadCodeCustom ? 'Custom Code Set' : 'Protected by Owner PIN';
+
       const byFile = (data.downloadsByFile || []).map((f) => `${f.filename}: ${f.count}`).join(' | ');
       $('serverDlByFile').textContent = byFile || 'No direct server downloads yet';
 
@@ -817,16 +841,40 @@
       showGlobalAlert('');
       try {
         const snapshot = await api('/api/owner/export');
-        const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+        const jsonStr = JSON.stringify(snapshot, null, 2);
+        const fileName = `pixgram-vault-${new Date().toISOString().slice(0, 10)}.json`;
+        if (window.PixGramOwnerNative && typeof window.PixGramOwnerNative.saveJsonFile === 'function') {
+          const savedMsg = window.PixGramOwnerNative.saveJsonFile(fileName, jsonStr);
+          showGlobalAlert(savedMsg || `Saved ${fileName} to Downloads!`, 'ok');
+          return;
+        }
+        const blob = new Blob([jsonStr], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `pixgram-vault-${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = fileName;
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
         showGlobalAlert('Backup JSON downloaded!', 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      }
+    });
+
+    $('dlGateCodeForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showGlobalAlert('');
+      const code = $('inpDlGateCode').value.trim();
+      try {
+        await api('/api/owner/download-code', {
+          method: 'POST',
+          body: JSON.stringify({ code }),
+        });
+        $('inpDlGateCode').value = '';
+        await loadDashboard();
+        showGlobalAlert('Owner APK Download Gate Code updated!', 'ok');
       } catch (err) {
         showGlobalAlert(err.message, 'err');
       }

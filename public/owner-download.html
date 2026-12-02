@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PixGram Owner APK · Secret Code Required</title>
+  <style>
+    :root { --bg:#08090d; --card:#12151e; --border:rgba(255,255,255,0.1); --text:#f5f7ff; --muted:#97a1b5; --accent:#f04885; --accent2:#8a4dff; --red:#ef4444; --green:#22c55e; }
+    * { box-sizing:border-box; }
+    body {
+      margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:18px;
+      font-family:system-ui,-apple-system,sans-serif; color:var(--text);
+      background:radial-gradient(circle at top right,rgba(240,72,133,0.16),transparent 40%), var(--bg);
+    }
+    .card {
+      width:100%; max-width:410px; background:var(--card); border:1px solid var(--border);
+      border-radius:20px; padding:26px 22px; box-shadow:0 24px 60px rgba(0,0,0,0.45);
+    }
+    .badge { display:inline-block; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; font-size:0.72rem; font-weight:700; padding:4px 10px; border-radius:999px; margin-bottom:12px; }
+    h1 { margin:0 0 8px; font-size:1.3rem; }
+    p { margin:0 0 18px; color:var(--muted); font-size:0.9rem; line-height:1.45; }
+    input {
+      width:100%; padding:12px 14px; border-radius:12px; border:1px solid var(--border);
+      background:var(--bg); color:var(--text); font-size:1rem; margin-bottom:12px; outline:none;
+    }
+    input:focus { border-color:var(--accent); }
+    button, .dl-btn {
+      width:100%; border:none; border-radius:12px; padding:12px 16px; font-size:0.95rem; font-weight:700;
+      color:#fff; background:linear-gradient(135deg,var(--accent),var(--accent2)); cursor:pointer;
+      display:block; text-align:center; text-decoration:none;
+    }
+    button:disabled { opacity:0.55; cursor:not-allowed; }
+    .alert { padding:10px 12px; border-radius:10px; font-size:0.86rem; margin-bottom:12px; }
+    .err { background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.4); color:#fca5a5; }
+    .ok { background:rgba(34,197,94,0.14); border:1px solid rgba(34,197,94,0.4); color:#86efac; }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">OWNER ONLY · PRIVATE APK</span>
+    <h1>Enter Secret Code to Download</h1>
+    <p>PixGram Owner Server APK sirf owner ke liye hai. Download shuru karne se pehle apna secret Download Code / Owner PIN daalein.</p>
+    <div id="alertBox" class="alert hidden"></div>
+    <form id="codeForm">
+      <input id="codeInput" type="password" placeholder="Enter Secret Code (4+ chars)" minlength="4" maxlength="32" required />
+      <button id="verifyBtn" type="submit">Verify Code &amp; Unlock APK</button>
+    </form>
+    <a id="directDlLink" class="dl-btn hidden" style="margin-top:12px;" href="#">⬇ Download PixGram Owner APK (v5.0.01)</a>
+  </div>
+  <script>
+    const alertBox = document.getElementById('alertBox');
+    const codeForm = document.getElementById('codeForm');
+    const codeInput = document.getElementById('codeInput');
+    const verifyBtn = document.getElementById('verifyBtn');
+    const directDlLink = document.getElementById('directDlLink');
+
+    function showAlert(msg, kind) {
+      if (!msg) { alertBox.className = 'alert hidden'; return; }
+      alertBox.className = 'alert ' + (kind === 'ok' ? 'ok' : 'err');
+      alertBox.textContent = msg;
+    }
+
+    codeForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showAlert('');
+      verifyBtn.disabled = true;
+      verifyBtn.textContent = 'Checking code...';
+      try {
+        const res = await fetch('/api/owner/verify-download-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: codeInput.value.trim() }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Access denied');
+        }
+        codeInput.value = '';
+        directDlLink.href = data.downloadUrl;
+        directDlLink.classList.remove('hidden');
+        showAlert('Code verified! Download shuru ho raha hai (link 2 minute valid rahega).', 'ok');
+        window.location.href = data.downloadUrl;
+      } catch (err) {
+        showAlert(err.message, 'err');
+      } finally {
+        verifyBtn.disabled = false;
+        verifyBtn.textContent = 'Verify Code & Unlock APK';
+      }
+    });
+  </script>
+</body>
+</html>

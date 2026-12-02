@@ -712,4 +712,81 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('requires secret Download Code before downloading PixGram Owner APK (/owner-download & /api/owner/download-app)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-owner-dl-'));
+    const app = createApp({ dataDir: tmpDir, seed: false, autoRestore: false });
+    const srv = await startTestServer(app.server);
+
+    try {
+      const guest = new HttpClient(srv.baseUrl);
+      const gateHtml = await guest.req('/owner-download');
+      assert.equal(gateHtml.status, 200);
+      assert.match(gateHtml.text, /Enter Secret Code to Download/);
+
+      // Cannot download directly without verifying code
+      const blockedDl = await guest.req('/api/owner/download-app');
+      assert.equal(blockedDl.status, 401);
+
+      // Unconfigured server refuses verify until Owner sets PIN or Download Code
+      const beforePin = await guest.req('/api/owner/verify-download-code', {
+        method: 'POST',
+        json: { code: '798365' },
+      });
+      assert.equal(beforePin.status, 403);
+
+      // Owner sets PIN -> Owner PIN unlocks download gate by default
+      const owner = new HttpClient(srv.baseUrl);
+      const setup = await owner.req('/api/owner/setup-pin', {
+        method: 'POST',
+        json: { pin: '798365' },
+      });
+      assert.equal(setup.status, 201);
+
+      // Wrong download code fails 401
+      const wrongCode = await guest.req('/api/owner/verify-download-code', {
+        method: 'POST',
+        json: { code: '000000' },
+      });
+      assert.equal(wrongCode.status, 401);
+
+      const viaOwnerPin = await guest.req('/api/owner/verify-download-code', {
+        method: 'POST',
+        json: { code: '798365' },
+      });
+      assert.equal(viaOwnerPin.status, 200);
+      assert.ok(viaOwnerPin.data.downloadUrl.includes('/api/owner/download-app?dlToken='));
+
+      // Download built Owner APK using valid token
+      const apkRes = await fetch(`${srv.baseUrl}${viaOwnerPin.data.downloadUrl}`);
+      assert.equal(apkRes.status, 200);
+      const apkBuf = Buffer.from(await apkRes.arrayBuffer());
+      assert.ok(apkBuf.length > 5000);
+      assert.equal(apkBuf.subarray(0, 2).toString('ascii'), 'PK');
+
+      // Owner sets a SEPARATE custom Download Gate Code -> old Owner PIN no longer unlocks download
+      const setCustom = await owner.req('/api/owner/download-code', {
+        method: 'POST',
+        json: { code: 'kkgabhana99' },
+      });
+      assert.equal(setCustom.status, 200);
+
+      const pinRejectedNow = await guest.req('/api/owner/verify-download-code', {
+        method: 'POST',
+        json: { code: '798365' },
+      });
+      assert.equal(pinRejectedNow.status, 401);
+
+      const viaCustom = await guest.req('/api/owner/verify-download-code', {
+        method: 'POST',
+        json: { code: 'kkgabhana99' },
+      });
+      assert.equal(viaCustom.status, 200);
+      assert.ok(viaCustom.data.downloadUrl.includes('dlToken='));
+    } finally {
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

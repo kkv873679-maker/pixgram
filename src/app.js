@@ -164,6 +164,12 @@ function createApp(overrides = {}) {
       }
     }
 
+    if (pathOnly === '/owner-download' || pathOnly === '/owner-download/') {
+      if (serveFileWithRanges(req, res, path.join(config.publicDir, 'owner-download.html'))) {
+        return;
+      }
+    }
+
     if (
       pathOnly === '/PixGram-v5.0.01.apk' ||
       pathOnly === '/PixGram-v5.apk' ||

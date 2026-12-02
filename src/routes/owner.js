@@ -1,3 +1,5 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const crypto = require('node:crypto');
 const {
   hashPassword,
@@ -6,7 +8,7 @@ const {
   buildSessionCookie,
   buildClearCookie,
 } = require('../utils/auth');
-const { HttpError, sendJson, readJsonBody } = require('../utils/http');
+const { HttpError, sendJson, readJsonBody, serveFileWithRanges } = require('../utils/http');
 const {
   getOwnerSetting,
   setOwnerSetting,
@@ -80,14 +82,14 @@ function verifyOwnerPin(db, config, rawPin) {
   return false;
 }
 
-function signOwnerToken(db, config) {
+function signScopedToken(db, config, role = 'owner', ttlMs = OWNER_TOKEN_TTL_MS) {
   const secret = getOwnerSigningSecret(db, config);
   const now = Date.now();
   const payload = Buffer.from(
     JSON.stringify({
-      role: 'owner',
+      role,
       iat: now,
-      exp: now + OWNER_TOKEN_TTL_MS,
+      exp: now + ttlMs,
     }),
     'utf8'
   ).toString('base64url');
@@ -95,7 +97,7 @@ function signOwnerToken(db, config) {
   return `${payload}.${sig}`;
 }
 
-function verifyOwnerToken(db, config, token) {
+function verifyScopedToken(db, config, token, expectedRole = 'owner') {
   if (!token || typeof token !== 'string' || !token.includes('.')) return false;
   const [payloadPart, sigPart] = token.split('.');
   if (!payloadPart || !sigPart) return false;
@@ -110,10 +112,43 @@ function verifyOwnerToken(db, config, token) {
 
   try {
     const parsed = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8'));
-    return parsed?.role === 'owner' && Number(parsed.exp) > Date.now();
+    return parsed?.role === expectedRole && Number(parsed.exp) > Date.now();
   } catch {
     return false;
   }
+}
+
+function signOwnerToken(db, config) {
+  return signScopedToken(db, config, 'owner', OWNER_TOKEN_TTL_MS);
+}
+
+function verifyOwnerToken(db, config, token) {
+  return verifyScopedToken(db, config, token, 'owner');
+}
+
+function getDownloadCodeState(db, config) {
+  const envCode = String(config.ownerDownloadCode || '').trim();
+  if (envCode) {
+    return { customConfigured: true, source: 'env', envCode, codeHash: '' };
+  }
+  const codeHash = getOwnerSetting(db, 'download_code_hash');
+  if (codeHash) {
+    return { customConfigured: true, source: 'db', envCode: '', codeHash };
+  }
+  return { customConfigured: false, source: 'owner_pin', envCode: '', codeHash: '' };
+}
+
+function verifyDownloadGateCode(db, config, rawCode) {
+  const code = String(rawCode || '').trim();
+  if (!code) return false;
+  const dlState = getDownloadCodeState(db, config);
+  if (dlState.source === 'env') {
+    return sha256Equal(code, dlState.envCode);
+  }
+  if (dlState.source === 'db') {
+    return verifyPassword(code, dlState.codeHash);
+  }
+  return verifyOwnerPin(db, config, code);
 }
 
 function extractOwnerToken(req, config) {
@@ -284,6 +319,7 @@ function getOwnerStatsPayload(db, config, githubStats) {
   const serverDownloadsTotal = Number(dlTotals?.serverDownloadsTotal || 0);
   const githubApkDownloads = Number(githubStats?.totalApkDownloads || 0);
   const effConfig = getEffectiveOtpConfig(db, config);
+  const dlCodeState = getDownloadCodeState(db, config);
 
   return {
     ok: true,
@@ -291,6 +327,8 @@ function getOwnerStatsPayload(db, config, githubStats) {
     generatedAt: new Date().toISOString(),
     emailConfigured: hasEmailProvider(effConfig),
     smsConfigured: hasSmsProvider(effConfig),
+    downloadCodeCustom: dlCodeState.customConfigured,
+    downloadCodeSource: dlCodeState.source,
     otpSettings: getOtpSettingsSummary(db, config),
     vault: {
       configured: Boolean(config.vaultToken),
@@ -350,12 +388,15 @@ async function handleOwnerRoutes(ctx) {
 
   if (method === 'GET' && pathOnly === '/api/owner/status') {
     const pinState = getPinConfigState(db, config);
+    const dlState = getDownloadCodeState(db, config);
     sendJson(res, 200, {
       ok: true,
       appVersion: '5.0.01',
       authenticated: isOwnerAuthenticated(req, db, config),
       needsSetup: !pinState.configured,
       pinSource: pinState.source,
+      downloadProtected: pinState.configured || dlState.customConfigured,
+      downloadCodeCustom: dlState.customConfigured,
       vaultConfigured: Boolean(config.vaultToken),
       vaultRepo: config.vaultRepo,
       githubRepo: config.githubRepo,
@@ -644,6 +685,101 @@ async function handleOwnerRoutes(ctx) {
     }
 
     throw new HttpError(400, 'Channel must be email or sms.');
+  }
+
+  if (method === 'POST' && pathOnly === '/api/owner/download-code') {
+    requireOwnerAuth(req, db, config);
+    const body = await readJsonBody(req);
+    const code = validatePinFormat(body.code);
+    setOwnerSetting(db, 'download_code_hash', hashPassword(code));
+    scheduleVaultSync(db, config);
+    sendJson(res, 200, { ok: true, downloadCodeCustom: true });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/owner/verify-download-code') {
+    const pinState = getPinConfigState(db, config);
+    const dlState = getDownloadCodeState(db, config);
+    if (!pinState.configured && !dlState.customConfigured) {
+      throw new HttpError(403, 'Owner must set an Owner PIN or Download Code on /owner before downloading.');
+    }
+
+    const clientIp = getClientIp(req);
+    const failedMap = getFailedLoginMap(db);
+    const record = failedMap.get(clientIp);
+    const now = Date.now();
+    if (record && record.lockedUntil > now) {
+      const waitSec = Math.ceil((record.lockedUntil - now) / 1000);
+      throw new HttpError(429, `Too many wrong code attempts. Retry in ${waitSec}s.`);
+    }
+
+    const body = await readJsonBody(req);
+    if (!verifyDownloadGateCode(db, config, body.code)) {
+      const prevCount = record && record.lockedUntil <= now ? record.count : 0;
+      const nextCount = prevCount + 1;
+      failedMap.set(clientIp, {
+        count: nextCount,
+        lockedUntil: nextCount >= MAX_FAILED_ATTEMPTS ? now + LOCKOUT_MS : 0,
+      });
+      throw new HttpError(401, 'Wrong Download Code!');
+    }
+
+    failedMap.delete(clientIp);
+    const dlToken = signScopedToken(db, config, 'owner-apk-dl', 2 * 60 * 1000);
+    sendJson(res, 200, {
+      ok: true,
+      filename: 'PixGram-Owner-v5.0.01.apk',
+      downloadUrl: `/api/owner/download-app?dlToken=${encodeURIComponent(dlToken)}`,
+      expiresInSeconds: 120,
+    });
+    return true;
+  }
+
+  if (method === 'GET' && pathOnly === '/api/owner/download-app') {
+    const dlToken = String(ctx.query?.get('dlToken') || '').trim();
+    const allowed =
+      (dlToken && verifyScopedToken(db, config, dlToken, 'owner-apk-dl')) ||
+      isOwnerAuthenticated(req, db, config);
+    if (!allowed) {
+      throw new HttpError(401, 'Secret Download Code required before downloading PixGram Owner APK.');
+    }
+
+    const localApk = path.join(config.rootDir, 'dist', 'PixGram-Owner-v5.0.01.apk');
+    if (fs.existsSync(localApk)) {
+      res.setHeader('Content-Disposition', 'attachment; filename="PixGram-Owner-v5.0.01.apk"');
+      res.setHeader('Cache-Control', 'no-store');
+      serveFileWithRanges(req, res, localApk);
+      return true;
+    }
+
+    if (config.vaultToken) {
+      const rawUrl = `https://api.github.com/repos/${config.vaultRepo}/contents/apk/PixGram-Owner-v5.0.01.apk`;
+      const ghRes = await fetch(rawUrl, {
+        headers: {
+          Accept: 'application/vnd.github.raw',
+          Authorization: `Bearer ${config.vaultToken}`,
+          'User-Agent': 'PixGram-Owner-DL/5.0.01',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (ghRes.ok) {
+        const buf = Buffer.from(await ghRes.arrayBuffer());
+        res.writeHead(200, {
+          'Content-Type': 'application/vnd.android.package-archive',
+          'Content-Disposition': 'attachment; filename="PixGram-Owner-v5.0.01.apk"',
+          'Content-Length': buf.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(buf);
+        return true;
+      }
+    }
+
+    throw new HttpError(
+      404,
+      'Owner APK is stored privately inside pixgram-vault (not public). Set PIXGRAM_VAULT_TOKEN in Render Env or install from your phone.'
+    );
   }
 
   return false;

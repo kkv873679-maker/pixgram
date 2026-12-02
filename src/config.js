@@ -36,6 +36,7 @@ function getConfig(overrides = {}) {
     cookieName: 'pg_session',
     ownerCookieName: 'pg_owner_session',
     ownerPin: overrides.ownerPin !== undefined ? overrides.ownerPin : (process.env.OWNER_PIN || ''),
+    ownerDownloadCode: overrides.ownerDownloadCode !== undefined ? overrides.ownerDownloadCode : (process.env.OWNER_DOWNLOAD_CODE || ''),
     ownerSessionSecret: overrides.ownerSessionSecret || process.env.OWNER_SESSION_SECRET || '',
     vaultToken: overrides.vaultToken !== undefined ? overrides.vaultToken : (process.env.PIXGRAM_VAULT_TOKEN || process.env.GITHUB_TOKEN || ''),
     vaultRepo: overrides.vaultRepo || process.env.PIXGRAM_VAULT_REPO || 'kkv873679-maker/pixgram-vault',
