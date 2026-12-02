@@ -1,6 +1,13 @@
 import { api } from '../api.js';
 import { openCommentsModal, openSharePostModal } from '../components/modals.js';
-import { claimAudioFocus, setupTrackAudio } from '../components/musicPicker.js';
+import {
+  claimAudioFocus,
+  isFeedSoundEnabled,
+  renderEqualizerBars,
+  renderMusicCover,
+  setFeedSoundEnabled,
+  setupTrackAudio,
+} from '../components/musicPicker.js';
 import { resolveUrl } from '../config.js';
 import { icons } from '../icons.js';
 import { navigate, openProfile, store } from '../state.js';
@@ -13,7 +20,7 @@ import {
 } from '../utils.js';
 
 export function renderReelsView() {
-  let isMuted = true;
+  let isMuted = !isFeedSoundEnabled();
   const container = h('div', { className: 'reels-container' });
   container.appendChild(
     h('div', { className: 'empty-state', style: { color: '#fff' } }, 'Loading Reels...')
@@ -208,6 +215,7 @@ export function renderReelsView() {
             className: 'reel-rail-btn',
             onClick: () => {
               isMuted = !isMuted;
+              setFeedSoundEnabled(!isMuted);
               for (const item of reelItems) {
                 if (item.trackAudio) {
                   item.videoEl.muted = true;
@@ -224,6 +232,9 @@ export function renderReelsView() {
               document.querySelectorAll('.reel-mute-icon').forEach((el) => {
                 el.innerHTML = '';
                 el.appendChild(isMuted ? icons.volumeOff(22) : icons.volumeOn(22));
+              });
+              document.querySelectorAll('.reel-audio-pill .music-eq').forEach((eq) => {
+                eq.classList.toggle('playing', !isMuted);
               });
             },
           },
@@ -285,10 +296,15 @@ export function renderReelsView() {
             h(
               'div',
               { className: 'reel-audio-pill' },
-              h('span', { className: post.music?.url ? 'music-disc spinning' : '' }, icons.music(13)),
-              post.music?.url
-                ? `${post.music.title} • ${post.music.artist}`
-                : `Original audio • @${post.author.username}`
+              post.music?.url ? renderMusicCover(post.music.cover, 20) : icons.music(13),
+              renderEqualizerBars(!isMuted),
+              h(
+                'span',
+                { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } },
+                post.music?.url
+                  ? `${post.music.title} • ${post.music.artist}`
+                  : `Original audio • @${post.author.username}`
+              )
             )
           ),
           h(

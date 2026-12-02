@@ -584,5 +584,41 @@ describe('PixGram Full-Stack API v2', () => {
     });
     assert.equal(delCustomPost.status, 200);
     assert.equal(fs.existsSync(mp3DiskPath), false);
+
+    // Reject untrusted remote stream URLs (SSRF protection)
+    const badStream = await bob.request('/api/music/stream?url=' + encodeURIComponent('https://evil.example.com/a.mp3'));
+    assert.equal(badStream.status, 400);
+
+    // Trusted Apple iTunes song URL + cover art stored cleanly + editable via PUT
+    const trustedTrackForm = makeMultipartBody(
+      {
+        caption: 'Insta style trending track post',
+        music_url: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/demo.m4a',
+        music_cover: 'https://is1-ssl.mzstatic.com/image/thumb/demo/300x300bb.jpg',
+        music_title: 'Kesariya',
+        music_artist: 'Arijit Singh',
+        music_start: '7',
+      },
+      { media: { filename: 'insta.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const trustedPostRes = await bob.request('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${trustedTrackForm.boundary}` },
+      body: trustedTrackForm.body,
+    });
+    assert.equal(trustedPostRes.status, 201);
+    assert.equal(trustedPostRes.json.post.music.title, 'Kesariya');
+    assert.equal(
+      trustedPostRes.json.post.music.cover,
+      'https://is1-ssl.mzstatic.com/image/thumb/demo/300x300bb.jpg'
+    );
+
+    const clearMusicRes = await bob.request(`/api/posts/${trustedPostRes.json.post.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ music: null }),
+    });
+    assert.equal(clearMusicRes.status, 200);
+    assert.equal(clearMusicRes.json.post.music, null);
   });
 });

@@ -10,7 +10,7 @@ import {
   showToast,
 } from '../utils.js';
 import { createModalShell } from './modals.js';
-import { claimAudioFocus, setupTrackAudio } from './musicPicker.js';
+import { claimAudioFocus, renderEqualizerBars, renderMusicCover, setupTrackAudio } from './musicPicker.js';
 
 export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = false, onUpdate } = {}) {
   const storyRoot = document.getElementById('story-root');
@@ -249,18 +249,19 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
     if (item.music?.url) {
       const audio = setupTrackAudio(item.music.url, item.music.start);
       activeAudio = audio;
-      const disc = h('span', { className: 'music-disc' }, icons.music(12));
-      const stateIcon = h('span', {}, storyMusicMuted ? icons.volumeOff(13) : icons.volumeOn(13));
+      const eqWrap = h('span', { style: { display: 'inline-flex', alignItems: 'center' } }, renderEqualizerBars(!storyMusicMuted));
+      const stateIcon = h('span', { style: { display: 'inline-flex' } }, storyMusicMuted ? icons.volumeOff(14) : icons.volumeOn(14));
       const syncAudioUi = (playing) => {
-        disc.classList.toggle('spinning', playing);
+        eqWrap.innerHTML = '';
+        eqWrap.appendChild(renderEqualizerBars(playing));
         stateIcon.innerHTML = '';
-        stateIcon.appendChild(playing ? icons.volumeOn(13) : icons.volumeOff(13));
+        stateIcon.appendChild(playing ? icons.volumeOn(14) : icons.volumeOff(14));
       };
       storyMusicPill = h(
         'button',
         {
           type: 'button',
-          className: 'story-music-pill',
+          className: 'story-music-pill story-music-sticker',
           onClick: (e) => {
             e.stopPropagation();
             if (!activeAudio) return;
@@ -278,8 +279,14 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
             }
           },
         },
-        disc,
-        h('span', { className: 'story-music-text' }, `${item.music.title} • ${item.music.artist}`),
+        renderMusicCover(item.music.cover, 30),
+        h(
+          'div',
+          { style: { minWidth: 0, textAlign: 'left', flex: 1 } },
+          h('div', { className: 'story-music-text', style: { fontWeight: 700, fontSize: '12.5px' } }, item.music.title),
+          h('div', { className: 'story-music-text', style: { opacity: 0.8, fontSize: '11px' } }, item.music.artist)
+        ),
+        eqWrap,
         stateIcon
       );
       if (!storyMusicMuted) {

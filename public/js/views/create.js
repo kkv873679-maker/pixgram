@@ -1,5 +1,10 @@
 import { api } from '../api.js';
-import { appendMusicToFormData, createMusicPickerField } from '../components/musicPicker.js';
+import {
+  appendMusicToFormData,
+  createMusicPickerField,
+  openMusicPicker,
+  renderPreviewMusicSticker,
+} from '../components/musicPicker.js';
 import { icons } from '../icons.js';
 import { navigate } from '../state.js';
 import { h, showToast } from '../utils.js';
@@ -115,6 +120,7 @@ export function renderCreateView() {
     value: null,
     onChange: (next) => {
       selectedMusic = next;
+      if (items.length) renderInner();
     },
   });
 
@@ -205,7 +211,42 @@ export function renderCreateView() {
       });
     }
 
-    card.appendChild(h('div', { className: 'preview-stage' }, previewMedia));
+    const openSongSheet = () =>
+      openMusicPicker({
+        current: selectedMusic,
+        onSelect: (next) => {
+          selectedMusic = next;
+          musicField.setValue(next);
+          renderInner();
+        },
+      });
+
+    const previewMusicBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'preview-music-btn',
+        onClick: (e) => {
+          e.stopPropagation();
+          openSongSheet();
+        },
+      },
+      icons.music(15),
+      selectedMusic ? 'Edit Music' : 'Add Music'
+    );
+
+    const previewSticker = selectedMusic
+      ? renderPreviewMusicSticker(selectedMusic, {
+          onEdit: openSongSheet,
+          onRemove: () => {
+            selectedMusic = null;
+            musicField.setValue(null);
+            renderInner();
+          },
+        })
+      : null;
+
+    card.appendChild(h('div', { className: 'preview-stage' }, previewMedia, previewMusicBtn, previewSticker));
 
     // Multi-item Carousel thumbnails + Add more button
     if (createType === 'post') {
@@ -352,6 +393,7 @@ export function renderCreateView() {
           }
         },
       },
+      musicField.el,
       h(
         'div',
         { className: 'field-group' },
@@ -389,7 +431,6 @@ export function renderCreateView() {
         ),
         captionInput
       ),
-      musicField.el,
       createType === 'post'
         ? h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Location'), locationInput)
         : null,

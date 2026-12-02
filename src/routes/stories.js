@@ -23,7 +23,7 @@ async function handleStoryRoutes(ctx) {
       db
         .prepare(
           `SELECT s.id, s.user_id, s.media_url, s.media_type, s.caption_text,
-                  s.music_title, s.music_artist, s.music_url, s.music_start,
+                  s.music_title, s.music_artist, s.music_url, s.music_cover, s.music_start,
                   s.created_at, s.expires_at,
                   u.username, u.full_name, u.avatar_url, u.is_verified,
                   EXISTS (SELECT 1 FROM story_views sv WHERE sv.story_id = s.id AND sv.viewer_id = ?) AS is_viewed,
@@ -73,6 +73,7 @@ async function handleStoryRoutes(ctx) {
               title: r.music_title,
               artist: r.music_artist,
               url: r.music_url,
+              cover: r.music_cover || '',
               start: Number(r.music_start || 0),
             }
           : null,
@@ -115,8 +116,8 @@ async function handleStoryRoutes(ctx) {
     const expiresAt = now + 24 * 60 * 60 * 1000;
     const info = db
       .prepare(
-        `INSERT INTO stories (user_id, media_url, media_type, caption_text, music_title, music_artist, music_url, music_start, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO stories (user_id, media_url, media_type, caption_text, music_title, music_artist, music_url, music_cover, music_start, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         me.id,
@@ -126,6 +127,7 @@ async function handleStoryRoutes(ctx) {
         music.musicTitle,
         music.musicArtist,
         music.musicUrl,
+        music.musicCover,
         music.musicStart,
         now,
         expiresAt
@@ -142,6 +144,7 @@ async function handleStoryRoutes(ctx) {
                 title: row.music_title,
                 artist: row.music_artist,
                 url: row.music_url,
+                cover: row.music_cover || '',
                 start: Number(row.music_start || 0),
               }
             : null,

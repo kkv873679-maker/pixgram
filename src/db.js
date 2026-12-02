@@ -52,6 +52,7 @@ function createDatabase(dbPath) {
       music_title TEXT NOT NULL DEFAULT '',
       music_artist TEXT NOT NULL DEFAULT '',
       music_url TEXT NOT NULL DEFAULT '',
+      music_cover TEXT NOT NULL DEFAULT '',
       music_start INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -123,6 +124,7 @@ function createDatabase(dbPath) {
       music_title TEXT NOT NULL DEFAULT '',
       music_artist TEXT NOT NULL DEFAULT '',
       music_url TEXT NOT NULL DEFAULT '',
+      music_cover TEXT NOT NULL DEFAULT '',
       music_start INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL,
@@ -273,6 +275,9 @@ function createDatabase(dbPath) {
     }
     if (!hasColumn(db, tbl, 'music_url')) {
       db.exec(`ALTER TABLE ${tbl} ADD COLUMN music_url TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!hasColumn(db, tbl, 'music_cover')) {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN music_cover TEXT NOT NULL DEFAULT ''`);
     }
     if (!hasColumn(db, tbl, 'music_start')) {
       db.exec(`ALTER TABLE ${tbl} ADD COLUMN music_start INTEGER NOT NULL DEFAULT 0`);

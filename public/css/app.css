@@ -2139,29 +2139,68 @@ img, video {
   backdrop-filter: blur(12px);
 }
 
-/* Song / Music Picker & Audio Badges */
-.music-disc {
+/* Song / Music Picker, Waveform Scrubber & Stickers */
+.music-cover-img {
+  border-radius: 7px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--surface-elevated);
+}
+
+.music-cover-fallback {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--accent-soft, rgba(0, 149, 246, 0.14));
-  color: var(--accent);
+  border-radius: 7px;
+  flex-shrink: 0;
+  color: #fff;
+  background: linear-gradient(135deg, #833ab4, #fd1d1d 60%, #fcb045);
+}
+
+.music-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+  width: 12px;
   flex-shrink: 0;
 }
 
-.music-disc.spinning {
-  animation: pixgramSpin 3.2s linear infinite;
+.music-eq i {
+  display: block;
+  width: 2.5px;
+  height: 4px;
+  border-radius: 2px;
+  background: currentColor;
+  font-style: normal;
 }
 
-@keyframes pixgramSpin {
+.music-eq i:nth-child(2) {
+  height: 8px;
+}
+
+.music-eq i:nth-child(3) {
+  height: 5px;
+}
+
+.music-eq.playing i {
+  animation: pixgramEq 0.65s ease-in-out infinite alternate;
+}
+
+.music-eq.playing i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.music-eq.playing i:nth-child(3) {
+  animation-delay: 0.34s;
+}
+
+@keyframes pixgramEq {
   from {
-    transform: rotate(0deg);
+    height: 3px;
   }
   to {
-    transform: rotate(360deg);
+    height: 12px;
   }
 }
 
@@ -2201,14 +2240,16 @@ img, video {
 .music-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
+  max-height: 52dvh;
+  overflow-y: auto;
 }
 
 .music-track-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 10px;
+  padding: 7px 9px;
   border-radius: 12px;
   border: 1px solid var(--border);
   cursor: pointer;
@@ -2224,25 +2265,28 @@ img, video {
   background: rgba(0, 149, 246, 0.08);
 }
 
-.music-play-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: var(--surface-elevated);
-  border: 1px solid var(--border);
+.music-thumb-wrap {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.music-thumb-overlay {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text);
+  background: rgba(0, 0, 0, 0.34);
+  color: #fff;
 }
 
-.music-play-btn.playing {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
+.music-thumb-overlay.playing {
+  background: rgba(0, 0, 0, 0.55);
+  color: #4cc9ff;
 }
 
 .badge-pill {
@@ -2255,12 +2299,126 @@ img, video {
   flex-shrink: 0;
 }
 
-.badge-pill.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+/* Clip Scrubber Step */
+.music-trim-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  margin-bottom: 14px;
 }
 
+.music-waveform-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  height: 56px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+
+.music-wave-bar {
+  flex: 1;
+  border-radius: 3px;
+  background: var(--border-strong, rgba(140, 140, 150, 0.38));
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.music-wave-bar.in-window {
+  background: linear-gradient(180deg, #fd1d1d, #833ab4);
+}
+
+.music-wave-bar.now {
+  background: #fff;
+  transform: scaleY(1.12);
+}
+
+.music-trim-range {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Floating Preview Music Button & Sticker */
+.preview-music-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.preview-music-sticker {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(16, 16, 20, 0.78);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+}
+
+.preview-stage .preview-music-sticker img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  max-height: none;
+}
+
+.preview-sticker-title {
+  font-weight: 700;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview-sticker-artist {
+  font-size: 11px;
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview-sticker-ctrl {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Story Viewer Instagram Music Sticker */
 .story-music-pill {
   position: absolute;
   top: 66px;
@@ -2268,15 +2426,21 @@ img, video {
   z-index: 6;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   max-width: calc(100% - 28px);
-  padding: 5px 11px 5px 6px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.56);
-  backdrop-filter: blur(8px);
+  padding: 6px 12px 6px 6px;
+  border-radius: 12px;
+  background: rgba(12, 12, 16, 0.66);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   color: #fff;
-  font-size: 12px;
-  font-weight: 600;
+}
+
+.story-music-sticker img {
+  width: 30px;
+  height: 30px;
+  object-fit: cover;
+  border-radius: 6px;
 }
 
 .story-music-text {

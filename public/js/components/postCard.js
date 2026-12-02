@@ -19,7 +19,12 @@ import {
 import {
   bindAudioFocusListener,
   claimAudioFocus,
+  isFeedSoundEnabled,
+  renderEqualizerBars,
+  renderMusicCover,
+  setFeedSoundEnabled,
   setupTrackAudio,
+  subscribeFeedSound,
 } from './musicPicker.js';
 
 export function createPostCard(post, { onDelete } = {}) {
@@ -36,27 +41,36 @@ export function createPostCard(post, { onDelete } = {}) {
   let trackAudio = null;
   let musicMetaBtn = null;
   let musicMuteBtn = null;
-  let musicDiscSpan = null;
+  let musicEqWrap = null;
+  let cardInView = false;
 
   function syncMusicPill(isPlaying) {
     if (musicMuteBtn) {
       musicMuteBtn.innerHTML = '';
       musicMuteBtn.appendChild(isPlaying ? icons.volumeOn(16) : icons.volumeOff(16));
     }
-    if (musicDiscSpan) {
-      musicDiscSpan.classList.toggle('spinning', isPlaying);
+    if (musicEqWrap) {
+      musicEqWrap.innerHTML = '';
+      musicEqWrap.appendChild(renderEqualizerBars(isPlaying));
     }
+  }
+
+  function playTrackFromCurrentState() {
+    if (!trackAudio) return;
+    claimAudioFocus(trackAudio);
+    trackAudio
+      .play()
+      .then(() => syncMusicPill(true))
+      .catch(() => syncMusicPill(false));
   }
 
   function togglePostMusic(e) {
     if (e) e.stopPropagation();
     if (!trackAudio) return;
-    if (trackAudio.paused) {
-      claimAudioFocus(trackAudio);
-      trackAudio
-        .play()
-        .then(() => syncMusicPill(true))
-        .catch(() => showToast('Tap again to play audio', true));
+    const nextSound = trackAudio.paused;
+    setFeedSoundEnabled(nextSound);
+    if (nextSound) {
+      playTrackFromCurrentState();
     } else {
       trackAudio.pause();
       syncMusicPill(false);
@@ -65,16 +79,17 @@ export function createPostCard(post, { onDelete } = {}) {
 
   if (post.music?.url) {
     trackAudio = setupTrackAudio(post.music.url, post.music.start);
-    musicDiscSpan = h('span', { className: 'music-disc' }, icons.music(12));
+    musicEqWrap = h('span', { style: { display: 'inline-flex', alignItems: 'center' } }, renderEqualizerBars(false));
     musicMetaBtn = h(
       'button',
       {
         type: 'button',
         className: 'post-music-meta',
-        title: 'Tap to play or pause song',
+        title: 'Tap to play or mute song',
         onClick: togglePostMusic,
       },
-      musicDiscSpan,
+      renderMusicCover(post.music.cover, 17),
+      musicEqWrap,
       h('span', {}, `${post.music.title} • ${post.music.artist}`)
     );
     musicMuteBtn = h(
@@ -290,6 +305,11 @@ export function createPostCard(post, { onDelete } = {}) {
         playsInline: true,
         preload: 'metadata',
       });
+      const syncVideoMuteUi = () => {
+        if (!muteBtn) return;
+        muteBtn.innerHTML = '';
+        muteBtn.appendChild(videoEl.muted ? icons.volumeOff(16) : icons.volumeOn(16));
+      };
       const muteBtn = !trackAudio
         ? h(
             'button',
@@ -299,14 +319,28 @@ export function createPostCard(post, { onDelete } = {}) {
               ariaLabel: 'Toggle sound',
               onClick: (e) => {
                 e.stopPropagation();
-                videoEl.muted = !videoEl.muted;
-                muteBtn.innerHTML = '';
-                muteBtn.appendChild(videoEl.muted ? icons.volumeOff(16) : icons.volumeOn(16));
+                const nextEnabled = videoEl.muted;
+                setFeedSoundEnabled(nextEnabled);
+                videoEl.muted = !nextEnabled;
+                syncVideoMuteUi();
               },
             },
             icons.volumeOff(16)
           )
         : null;
+
+      if (!trackAudio) {
+        const unsubVideoSound = subscribeFeedSound((enabled) => {
+          if (!videoEl.isConnected) {
+            unsubVideoSound();
+            return;
+          }
+          if (!enabled) {
+            videoEl.muted = true;
+            syncVideoMuteUi();
+          }
+        });
+      }
 
       let lastTap = 0;
       videoEl.addEventListener('click', () => {
@@ -327,6 +361,10 @@ export function createPostCard(post, { onDelete } = {}) {
           (entries) => {
             for (const entry of entries) {
               if (entry.isIntersecting) {
+                if (!trackAudio) {
+                  videoEl.muted = !isFeedSoundEnabled();
+                  syncVideoMuteUi();
+                }
                 videoEl.play().catch(() => {});
               } else {
                 videoEl.pause();
@@ -434,8 +472,23 @@ export function createPostCard(post, { onDelete } = {}) {
   );
 
   if (trackAudio) {
+    const unsubSound = subscribeFeedSound((enabled) => {
+      if (!mediaWrap.isConnected) {
+        unsubSound();
+        trackAudio.pause();
+        return;
+      }
+      if (!enabled) {
+        trackAudio.pause();
+        syncMusicPill(false);
+      } else if (cardInView) {
+        playTrackFromCurrentState();
+      }
+    });
+
     trackAudio.addEventListener('timeupdate', () => {
       if (!mediaWrap.isConnected && !trackAudio.paused) {
+        unsubSound();
         trackAudio.pause();
       }
     });
@@ -443,12 +496,15 @@ export function createPostCard(post, { onDelete } = {}) {
       const musicObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            if (!entry.isIntersecting && !trackAudio.paused) {
+            cardInView = entry.isIntersecting;
+            if (entry.isIntersecting && isFeedSoundEnabled()) {
+              playTrackFromCurrentState();
+            } else if (!entry.isIntersecting && !trackAudio.paused) {
               trackAudio.pause();
             }
           }
         },
-        { threshold: 0.45 }
+        { threshold: 0.55 }
       );
       musicObserver.observe(mediaWrap);
     }

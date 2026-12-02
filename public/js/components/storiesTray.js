@@ -3,7 +3,12 @@ import { icons } from '../icons.js';
 import { store } from '../state.js';
 import { h, renderAvatar, showToast } from '../utils.js';
 import { closeModal, createModalShell } from './modals.js';
-import { appendMusicToFormData, createMusicPickerField } from './musicPicker.js';
+import {
+  appendMusicToFormData,
+  createMusicPickerField,
+  openMusicPicker,
+  renderPreviewMusicSticker,
+} from './musicPicker.js';
 import { openStoryViewer } from './storyViewer.js';
 
 export function openCreateStoryModal({ onCreated } = {}) {
@@ -19,6 +24,56 @@ export function openCreateStoryModal({ onCreated } = {}) {
     h('span', { className: 'user-row-sub' }, 'Disappears after 24 hours')
   );
 
+  function renderStoryStage() {
+    if (!selectedFile || !previewUrl) return;
+    previewStage.className = 'preview-stage';
+    previewStage.innerHTML = '';
+    if (selectedFile.type.startsWith('video/')) {
+      previewStage.appendChild(h('video', { src: previewUrl, controls: true, muted: true, playsInline: true }));
+    } else {
+      previewStage.appendChild(h('img', { src: previewUrl, alt: 'Story preview' }));
+    }
+
+    const openSongSheet = () =>
+      openMusicPicker({
+        current: selectedMusic,
+        onSelect: (next) => {
+          selectedMusic = next;
+          musicField.setValue(next);
+          renderStoryStage();
+        },
+      });
+
+    previewStage.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'preview-music-btn',
+          onClick: (e) => {
+            e.stopPropagation();
+            openSongSheet();
+          },
+        },
+        icons.music(15),
+        selectedMusic ? 'Edit Music' : 'Add Music'
+      )
+    );
+
+    if (selectedMusic) {
+      previewStage.appendChild(
+        renderPreviewMusicSticker(selectedMusic, {
+          onEdit: openSongSheet,
+          onRemove: () => {
+            selectedMusic = null;
+            musicField.setValue(null);
+            renderStoryStage();
+          },
+        })
+      );
+    }
+  }
+
   const fileInput = h('input', {
     type: 'file',
     accept: 'image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime',
@@ -29,13 +84,7 @@ export function openCreateStoryModal({ onCreated } = {}) {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       selectedFile = f;
       previewUrl = URL.createObjectURL(f);
-      previewStage.className = 'preview-stage';
-      previewStage.innerHTML = '';
-      if (f.type.startsWith('video/')) {
-        previewStage.appendChild(h('video', { src: previewUrl, controls: true, muted: true, playsInline: true }));
-      } else {
-        previewStage.appendChild(h('img', { src: previewUrl, alt: 'Story preview' }));
-      }
+      renderStoryStage();
     },
   });
 
@@ -52,6 +101,7 @@ export function openCreateStoryModal({ onCreated } = {}) {
     value: null,
     onChange: (next) => {
       selectedMusic = next;
+      renderStoryStage();
     },
   });
 
@@ -87,8 +137,8 @@ export function openCreateStoryModal({ onCreated } = {}) {
     },
     fileInput,
     previewStage,
-    h('div', { className: 'field-group' }, captionInput),
     musicField.el,
+    h('div', { className: 'field-group' }, captionInput),
     submitBtn
   );
 

@@ -116,8 +116,8 @@ async function handlePostRoutes(ctx) {
     const now = Date.now();
     const info = db
       .prepare(
-        `INSERT INTO posts (user_id, media_url, media_type, caption, location, music_title, music_artist, music_url, music_start, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO posts (user_id, media_url, media_type, caption, location, music_title, music_artist, music_url, music_cover, music_start, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         me.id,
@@ -128,6 +128,7 @@ async function handlePostRoutes(ctx) {
         music.musicTitle,
         music.musicArtist,
         music.musicUrl,
+        music.musicCover,
         music.musicStart,
         now
       );
@@ -216,7 +217,40 @@ async function handlePostRoutes(ctx) {
     const body = await readJsonBody(req);
     const caption = body.caption !== undefined ? sanitizeText(body.caption, 2200) : postRow.caption;
     const location = body.location !== undefined ? sanitizeText(body.location, 100) : postRow.location;
-    db.prepare('UPDATE posts SET caption = ?, location = ? WHERE id = ?').run(caption, location, postId);
+    let { music_title: musicTitle, music_artist: musicArtist, music_url: musicUrl, music_cover: musicCover, music_start: musicStart } = postRow;
+    if (body.music !== undefined) {
+      const prevUrl = postRow.music_url;
+      if (body.music === null) {
+        musicTitle = '';
+        musicArtist = '';
+        musicUrl = '';
+        musicCover = '';
+        musicStart = 0;
+      } else if (typeof body.music === 'object') {
+        const resolved = resolveMusicFields(
+          {
+            music_url: body.music.url,
+            music_title: body.music.title,
+            music_artist: body.music.artist,
+            music_cover: body.music.cover,
+            music_start: body.music.start,
+          },
+          null,
+          config
+        );
+        musicTitle = resolved.musicTitle;
+        musicArtist = resolved.musicArtist;
+        musicUrl = resolved.musicUrl;
+        musicCover = resolved.musicCover;
+        musicStart = resolved.musicStart;
+      }
+      if (prevUrl && prevUrl !== musicUrl && prevUrl.startsWith('/uploads/')) {
+        fs.rmSync(path.join(config.uploadDir, path.basename(prevUrl)), { force: true });
+      }
+    }
+    db.prepare(
+      'UPDATE posts SET caption = ?, location = ?, music_title = ?, music_artist = ?, music_url = ?, music_cover = ?, music_start = ? WHERE id = ?'
+    ).run(caption, location, musicTitle, musicArtist, musicUrl, musicCover, musicStart, postId);
     const updatedRow = db.prepare(`${POST_SELECT_BASE} WHERE p.id = ?`).get(postId);
     const [post] = enrichPosts(db, [updatedRow], me.id);
     sendJson(res, 200, { post });
