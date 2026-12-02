@@ -114,4 +114,5 @@ apksigner sign \
   "$UNALIGNED_APK"
 
 apksigner verify --verbose "$OUT_APK"
-ls -lh "$OUT_APK"
+cp "$OUT_APK" "$SCRIPT_DIR/PixGram-Owner-v5.0.01.apk"
+ls -lh "$OUT_APK" "$SCRIPT_DIR/PixGram-Owner-v5.0.01.apk"

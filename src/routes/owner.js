@@ -744,10 +744,13 @@ async function handleOwnerRoutes(ctx) {
       throw new HttpError(401, 'Secret Download Code required before downloading PixGram Owner APK.');
     }
 
-    const localApk = path.join(config.rootDir, 'dist', 'PixGram-Owner-v5.0.01.apk');
-    if (fs.existsSync(localApk)) {
+    const candidatePaths = [
+      path.join(config.rootDir, 'dist', 'PixGram-Owner-v5.0.01.apk'),
+      path.join(config.rootDir, 'owner-android', 'PixGram-Owner-v5.0.01.apk'),
+    ];
+    const localApk = candidatePaths.find((p) => fs.existsSync(p));
+    if (localApk) {
       res.setHeader('Content-Disposition', 'attachment; filename="PixGram-Owner-v5.0.01.apk"');
-      res.setHeader('Cache-Control', 'no-store');
       serveFileWithRanges(req, res, localApk);
       return true;
     }
