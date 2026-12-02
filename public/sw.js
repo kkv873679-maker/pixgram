@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pixgram-shell-v8';
+const CACHE_NAME = 'pixgram-shell-v9';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -69,6 +69,21 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).catch(() => caches.match('/index.html'))
+    );
+    return;
+  }
+
+  if (url.pathname.endsWith('.js') || url.pathname.endsWith('.css')) {
+    event.respondWith(
+      fetch(request)
+        .then((networkRes) => {
+          if (networkRes && networkRes.status === 200) {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return networkRes;
+        })
+        .catch(() => caches.match(request))
     );
     return;
   }

@@ -6,12 +6,12 @@ const { HttpError, resolveSafePath, sendJson } = require('../utils/http');
 const { sanitizeText, validateMediaFile } = require('../utils/validate');
 
 const CATEGORY_TERMS = {
-  for_you: 'bollywood punjabi trending hits',
-  hindi: 'arijit singh hindi romantic hits',
-  punjabi: 'punjabi hits shubh diljit dosanjh',
-  lofi: 'hindi lofi chill beats',
+  for_you: 'hindi punjabi trending hits',
+  hindi: 'arijit singh hindi romantic',
+  punjabi: 'sidhu moose wala shubh diljit',
+  lofi: 'hindi lofi slowed reverb',
   phonk: 'phonk gym workout',
-  english: 'pop hits weekend dua lipa',
+  english: 'pop hits weeknd dua lipa',
   devotional: 'hanuman chalisa bhajan',
 };
 
@@ -36,38 +36,52 @@ function isTrustedRemoteAudioUrl(rawUrl) {
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== 'https:') return false;
-    return u.hostname === 'audio-ssl.itunes.apple.com' || u.hostname.endsWith('.mzstatic.com');
+    if (u.hostname === 'audio-ssl.itunes.apple.com' || u.hostname.endsWith('.mzstatic.com')) {
+      return true;
+    }
+    if (u.hostname === 'discoveryprovider.audius.co' && u.pathname.startsWith('/v1/tracks/')) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
 function isTrustedCoverUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.startsWith('https://')) return false;
+  if (typeof rawUrl !== 'string' || !rawUrl.startsWith('https://') || rawUrl.length > 400) {
+    return false;
+  }
   try {
     const u = new URL(rawUrl);
-    if (u.protocol !== 'https:') return false;
-    return u.hostname.endsWith('.mzstatic.com');
+    return u.protocol === 'https:' && !u.username && !u.password;
   } catch {
     return false;
+  }
+}
+
+function cachePut(key, tracks) {
+  if (!tracks.length) return;
+  remoteCache.set(key, { ts: Date.now(), tracks });
+  if (remoteCache.size > 160) {
+    const oldestKey = remoteCache.keys().next().value;
+    remoteCache.delete(oldestKey);
   }
 }
 
 async function fetchItunesTracks(term, limit = 25) {
   const cleanTerm = String(term || '').trim();
   if (!cleanTerm) return [];
-  const cacheKey = `${cleanTerm.toLowerCase()}::${limit}`;
+  const cacheKey = `it::${cleanTerm.toLowerCase()}::${limit}`;
   const hit = remoteCache.get(cacheKey);
-  if (hit && Date.now() - hit.ts < REMOTE_CACHE_TTL_MS) {
-    return hit.tracks;
-  }
+  if (hit && Date.now() - hit.ts < REMOTE_CACHE_TTL_MS) return hit.tracks;
 
   try {
     const apiUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
       cleanTerm
     )}&media=music&entity=song&limit=${limit}&country=IN`;
     const res = await fetch(apiUrl, {
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(3500),
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) return [];
@@ -97,13 +111,54 @@ async function fetchItunesTracks(term, limit = 25) {
       });
     }
 
-    if (tracks.length > 0) {
-      remoteCache.set(cacheKey, { ts: Date.now(), tracks });
-      if (remoteCache.size > 120) {
-        const oldestKey = remoteCache.keys().next().value;
-        remoteCache.delete(oldestKey);
-      }
+    cachePut(cacheKey, tracks);
+    return tracks;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchAudiusTracks(term, isTrending = false, limit = 15) {
+  const cleanTerm = String(term || '').trim();
+  const cacheKey = isTrending ? `au::trending::${limit}` : `au::${cleanTerm.toLowerCase()}::${limit}`;
+  const hit = remoteCache.get(cacheKey);
+  if (hit && Date.now() - hit.ts < REMOTE_CACHE_TTL_MS) return hit.tracks;
+
+  try {
+    const apiUrl = isTrending
+      ? `https://discoveryprovider.audius.co/v1/tracks/trending?limit=${limit}&app_name=pixgram`
+      : `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(
+          cleanTerm
+        )}&limit=${limit}&app_name=pixgram`;
+    const res = await fetch(apiUrl, {
+      signal: AbortSignal.timeout(3500),
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = Array.isArray(data?.data) ? data.data : [];
+    const tracks = [];
+
+    for (const item of list) {
+      if (!item?.id || !item.title || !item.is_streamable) continue;
+      const streamUrl = `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(
+        item.id
+      )}/stream?app_name=pixgram`;
+      if (!isTrustedRemoteAudioUrl(streamUrl)) continue;
+      const cover = item.artwork?.['480x480'] || item.artwork?.['150x150'] || '';
+
+      tracks.push({
+        id: `audius_${item.id}`,
+        title: String(item.title).slice(0, 80),
+        artist: String(item.user?.name || item.user?.handle || 'Artist').slice(0, 60),
+        genre: String(item.genre || 'Full Track').slice(0, 32),
+        cover: isTrustedCoverUrl(cover) ? cover : '',
+        duration: Math.max(15, Number(item.duration || 180)),
+        url: streamUrl,
+      });
     }
+
+    cachePut(cacheKey, tracks);
     return tracks;
   } catch {
     return [];
@@ -161,7 +216,7 @@ function resolveMusicFields(fields, files, config) {
 
   if (isTrustedRemoteAudioUrl(rawUrl)) {
     return {
-      musicTitle: sanitizeText(fields.music_title, 80) || 'Instagram Audio',
+      musicTitle: sanitizeText(fields.music_title, 80) || 'Music Track',
       musicArtist: sanitizeText(fields.music_artist, 60) || 'Featured Artist',
       musicUrl: rawUrl,
       musicCover: safeCover,
@@ -202,21 +257,26 @@ async function handleMusicRoutes(ctx) {
     }
 
     const searchTerm = q || CATEGORY_TERMS[cat] || CATEGORY_TERMS.for_you;
-    const remoteTracks = await fetchItunesTracks(searchTerm, q ? 25 : 20);
+    const isTrending = !q && cat === 'for_you';
+    const [itunesTracks, audiusTracks] = await Promise.all([
+      fetchItunesTracks(searchTerm, q ? 25 : 20),
+      fetchAudiusTracks(searchTerm, isTrending, 12),
+    ]);
 
-    // Combine real songs first, and keep matching local PixGram Beats available too
-    const combined =
-      remoteTracks.length > 0
-        ? q
-          ? [...remoteTracks, ...localMatches]
-          : [...remoteTracks, ...catalog]
-        : localMatches;
+    const seen = new Set();
+    const merged = [];
+    for (const t of [...itunesTracks, ...audiusTracks, ...localMatches]) {
+      const k = `${t.title}::${t.artist}`.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      merged.push(t);
+    }
 
-    sendJson(res, 200, { tracks: combined });
+    sendJson(res, 200, { tracks: merged });
     return true;
   }
 
-  if (method === 'GET' && pathOnly === '/api/music/stream') {
+  if ((method === 'GET' || method === 'HEAD') && pathOnly === '/api/music/stream') {
     const targetUrl = String(query.get('url') || '').trim();
     if (!isTrustedRemoteAudioUrl(targetUrl)) {
       throw new HttpError(400, 'Invalid or unsupported audio stream URL');
@@ -235,16 +295,19 @@ async function handleMusicRoutes(ctx) {
       }
 
       const upstream = await fetch(targetUrl, {
+        method,
         headers: upstreamHeaders,
         signal: ac.signal,
+        redirect: 'follow',
       });
 
       if (!upstream.ok && upstream.status !== 206) {
         throw new HttpError(502, 'Could not stream audio preview');
       }
 
+      const isAudius = targetUrl.includes('discoveryprovider.audius.co');
       const headers = {
-        'Content-Type': 'audio/mp4',
+        'Content-Type': isAudius ? 'audio/mpeg' : 'audio/mp4',
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'public, max-age=86400',
       };
@@ -254,6 +317,10 @@ async function handleMusicRoutes(ctx) {
       if (range) headers['Content-Range'] = range;
 
       res.writeHead(upstream.status, headers);
+      if (method === 'HEAD') {
+        res.end();
+        return true;
+      }
       if (upstream.body) {
         const nodeStream = Readable.fromWeb(upstream.body);
         nodeStream.on('error', () => {

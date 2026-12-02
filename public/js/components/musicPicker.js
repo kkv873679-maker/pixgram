@@ -4,17 +4,50 @@ import { icons } from '../icons.js';
 import { h, showToast } from '../utils.js';
 
 const MUSIC_CATEGORIES = [
-  { id: 'for_you', label: 'For You' },
-  { id: 'hindi', label: 'Hindi' },
-  { id: 'punjabi', label: 'Punjabi' },
-  { id: 'lofi', label: 'Lo-Fi' },
-  { id: 'phonk', label: 'Gym / Phonk' },
-  { id: 'english', label: 'English' },
-  { id: 'devotional', label: 'Bhajan' },
+  { id: 'for_you', label: 'For You', term: 'top hindi punjabi hits' },
+  { id: 'hindi', label: 'Hindi', term: 'arijit singh hindi romantic' },
+  { id: 'punjabi', label: 'Punjabi', term: 'sidhu moose wala shubh diljit' },
+  { id: 'lofi', label: 'Lo-Fi', term: 'hindi lofi slowed reverb' },
+  { id: 'phonk', label: 'Gym / Phonk', term: 'phonk workout gym' },
+  { id: 'english', label: 'English', term: 'english pop hits weeknd' },
+  { id: 'devotional', label: 'Bhajan', term: 'hanuman chalisa krishna bhajan' },
   { id: 'apk_pack', label: '🎛️ Studio Pack', apkOnly: true },
   { id: 'local', label: 'PixGram Beats' },
   { id: 'upload', label: '📁 Phone MP3' },
 ];
+
+async function searchItunesFromPhone(term, limit = 30) {
+  const clean = String(term || '').trim();
+  if (!clean) return [];
+  try {
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
+      clean
+    )}&media=music&entity=song&limit=${limit}&country=IN`;
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+    const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+    if (timer) clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = Array.isArray(data?.results) ? data.results : [];
+    const out = [];
+    for (const item of list) {
+      if (!item.previewUrl || !item.previewUrl.startsWith('https://')) continue;
+      out.push({
+        id: `itunes_${item.trackId}`,
+        title: String(item.trackName || 'Track').slice(0, 80),
+        artist: String(item.artistName || 'Artist').slice(0, 60),
+        genre: String(item.primaryGenreName || 'Music').slice(0, 32),
+        cover: item.artworkUrl100 ? item.artworkUrl100.replace('/100x100bb.', '/300x300bb.') : '',
+        duration: 30,
+        url: item.previewUrl,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
 
 const WAVEFORM_HEIGHTS = [
   28, 46, 72, 54, 88, 65, 38, 92, 76, 48, 82, 95,
@@ -48,6 +81,9 @@ export function formatMusicTime(sec) {
 
 export function resolveAudioPlaybackUrl(musicUrl) {
   if (!musicUrl) return '';
+  if (musicUrl.includes('discoveryprovider.audius.co')) {
+    return musicUrl;
+  }
   if (musicUrl.startsWith('https://')) {
     return resolveUrl(`/api/music/stream?url=${encodeURIComponent(musicUrl)}`);
   }
@@ -87,10 +123,20 @@ export function bindAudioFocusListener(audioEl, onYield) {
 }
 
 export function setupTrackAudio(musicUrl, startSec = 0, clipSeconds = 0) {
-  const audio = new Audio(resolveAudioPlaybackUrl(musicUrl));
+  const resolved = resolveAudioPlaybackUrl(musicUrl);
+  const audio = new Audio(resolved);
   audio.preload = 'metadata';
   let offset = Math.max(0, Number(startSec || 0));
   let appliedInitial = false;
+  let fallbackTried = false;
+
+  audio.addEventListener('error', () => {
+    if (!fallbackTried && musicUrl && musicUrl.startsWith('https://') && resolved !== musicUrl) {
+      fallbackTried = true;
+      audio.src = musicUrl;
+      audio.load();
+    }
+  });
 
   const seekToStart = () => {
     if (offset <= 0) {
@@ -497,11 +543,32 @@ export function openMusicPicker({ current = null, onSelect } = {}) {
         tracks = qLower ? all.filter((t) => t.title?.toLowerCase().includes(qLower) || t.name?.toLowerCase().includes(qLower)) : all;
         tracks = tracks.map((t) => ({ ...t, title: t.title || t.name || 'Studio Sound' }));
       } else {
+        const qTrim = searchQuery.trim();
+        const catObj = MUSIC_CATEGORIES.find((c) => c.id === activeCategory);
+        const directTerm = qTrim || catObj?.term || '';
+
         const qs = new URLSearchParams();
-        if (searchQuery.trim()) qs.set('q', searchQuery.trim());
+        if (qTrim) qs.set('q', qTrim);
         if (activeCategory && activeCategory !== 'upload') qs.set('cat', activeCategory);
-        const res = await api.get(`/api/music?${qs.toString()}`);
-        tracks = Array.isArray(res.tracks) ? res.tracks : [];
+
+        const [directRes, serverRes] = await Promise.allSettled([
+          activeCategory !== 'local' && directTerm ? searchItunesFromPhone(directTerm, 30) : Promise.resolve([]),
+          api.get(`/api/music?${qs.toString()}`),
+        ]);
+
+        const phoneTracks = directRes.status === 'fulfilled' && Array.isArray(directRes.value) ? directRes.value : [];
+        const srvTracks =
+          serverRes.status === 'fulfilled' && Array.isArray(serverRes.value?.tracks) ? serverRes.value.tracks : [];
+
+        const seen = new Set();
+        const merged = [];
+        for (const t of [...phoneTracks, ...srvTracks]) {
+          const key = `${t.title}::${t.artist}`.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push(t);
+        }
+        tracks = merged;
       }
     } catch (err) {
       showToast(err.message || 'Could not load songs', true);

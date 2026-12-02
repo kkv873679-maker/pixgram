@@ -589,6 +589,27 @@ describe('PixGram Full-Stack API v2', () => {
     const badStream = await bob.request('/api/music/stream?url=' + encodeURIComponent('https://evil.example.com/a.mp3'));
     assert.equal(badStream.status, 400);
 
+    // Trusted Audius full-track stream URL stored cleanly
+    const audiusTrackForm = makeMultipartBody(
+      {
+        caption: 'Audius full-length track test',
+        music_url: 'https://discoveryprovider.audius.co/v1/tracks/mRqz49r/stream?app_name=pixgram',
+        music_cover: 'https://v.monophonic.digital/content/demo/150x150.jpg',
+        music_title: 'Audius Full Mix',
+        music_artist: 'Independent Artist',
+        music_start: '12',
+      },
+      { media: { filename: 'aud.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const audiusPostRes = await bob.request('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${audiusTrackForm.boundary}` },
+      body: audiusTrackForm.body,
+    });
+    assert.equal(audiusPostRes.status, 201);
+    assert.equal(audiusPostRes.json.post.music.title, 'Audius Full Mix');
+    assert.equal(audiusPostRes.json.post.music.start, 12);
+
     // Trusted Apple iTunes song URL + cover art stored cleanly + editable via PUT
     const trustedTrackForm = makeMultipartBody(
       {
