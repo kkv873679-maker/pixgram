@@ -668,6 +668,25 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       assert.equal(inbox.length, 1);
       assert.equal(inbox[0].code, '123456');
 
+      // Upstream error returns clear 502 error message (never opaque 500)
+      const failSms = await owner.req('/api/owner/otp-settings', {
+        method: 'POST',
+        json: { gmailWebhookUrl: 'http://127.0.0.1:1/unreachable' },
+      });
+      assert.equal(failSms.status, 200);
+      const testFail = await owner.req('/api/owner/test-otp', {
+        method: 'POST',
+        json: { channel: 'email', to: 'kk@gmail.com' },
+      });
+      assert.equal(testFail.status, 502);
+      assert.ok(testFail.data.error && !testFail.data.error.includes('Internal server error'));
+
+      // Restore working webhook
+      await owner.req('/api/owner/otp-settings', {
+        method: 'POST',
+        json: { gmailWebhookUrl: mailSrv.baseUrl },
+      });
+
       const testSms = await owner.req('/api/owner/test-otp', {
         method: 'POST',
         json: { channel: 'sms', to: '9876501234' },

@@ -438,6 +438,7 @@
                 <button id="btnTestEmailOtp" type="button">Test Email</button>
                 <button id="btnTestSmsOtp" type="button">Test SMS</button>
               </div>
+              <div id="otpLocalAlert" class="alert hidden" style="margin-top:10px; margin-bottom:0; word-break:break-word;"></div>
             </div>
           </div>
 
@@ -904,9 +905,21 @@ function doPost(e) {
       }
     });
 
+    function showOtpLocalAlert(msg, kind = 'ok') {
+      const box = $('otpLocalAlert');
+      if (!msg) {
+        box.className = 'alert hidden';
+        box.textContent = '';
+        return;
+      }
+      box.className = `alert alert-${kind === 'err' ? 'err' : kind === 'warn' ? 'warn' : 'ok'}`;
+      box.textContent = msg;
+    }
+
     $('otpSettingsForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       showGlobalAlert('');
+      showOtpLocalAlert('');
       const btn = $('btnSaveOtpSettings');
       btn.disabled = true;
       try {
@@ -927,12 +940,12 @@ function doPost(e) {
         $('inpBrevoKey').value = '';
         $('inpFast2SmsKey').value = '';
         await loadDashboard();
-        showGlobalAlert(
-          `Saved! Email OTP: ${res.emailConfigured ? 'ON' : 'Off'} · SMS OTP: ${res.smsConfigured ? 'ON' : 'Off'}`,
-          'ok'
-        );
+        const okMsg = `Saved! Email OTP: ${res.emailConfigured ? 'ON' : 'Off'} · SMS OTP: ${res.smsConfigured ? 'ON' : 'Off'}`;
+        showGlobalAlert(okMsg, 'ok');
+        showOtpLocalAlert(okMsg, 'ok');
       } catch (err) {
         showGlobalAlert(err.message, 'err');
+        showOtpLocalAlert(err.message, 'err');
       } finally {
         btn.disabled = false;
       }
@@ -941,18 +954,22 @@ function doPost(e) {
     async function runTestOtp(channel) {
       const to = $('inpTestTarget').value.trim();
       if (!to) {
-        showGlobalAlert('Pehle test Email ID ya 10-digit Mobile Number daalo.', 'warn');
+        showOtpLocalAlert('Pehle test Email ID ya 10-digit Mobile Number daalo.', 'warn');
         return;
       }
       showGlobalAlert('');
+      showOtpLocalAlert('Sending test OTP...', 'ok');
       try {
         const res = await api('/api/owner/test-otp', {
           method: 'POST',
           body: JSON.stringify({ channel, to }),
         });
-        showGlobalAlert(`Test ${channel.toUpperCase()} OTP (123456) sent to ${res.to} via ${res.provider}!`, 'ok');
+        const okMsg = `Test ${channel.toUpperCase()} OTP (123456) sent to ${res.to} via ${res.provider}!`;
+        showGlobalAlert(okMsg, 'ok');
+        showOtpLocalAlert(okMsg, 'ok');
       } catch (err) {
         showGlobalAlert(err.message, 'err');
+        showOtpLocalAlert(err.message, 'err');
       }
     }
 

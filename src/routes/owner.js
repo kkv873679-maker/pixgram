@@ -610,11 +610,16 @@ async function handleOwnerRoutes(ctx) {
       if (!isValidEmail(toRaw.toLowerCase())) {
         throw new HttpError(400, 'Please enter a valid Email ID to test.');
       }
-      const resMail = await sendPasswordResetEmail(eff, {
-        to: toRaw.toLowerCase(),
-        username: 'pixgram_test',
-        code: testCode,
-      });
+      let resMail;
+      try {
+        resMail = await sendPasswordResetEmail(eff, {
+          to: toRaw.toLowerCase(),
+          username: 'pixgram_test',
+          code: testCode,
+        });
+      } catch (err) {
+        throw new HttpError(502, err.message || 'Email delivery failed');
+      }
       sendJson(res, 200, { ok: true, channel: 'email', provider: resMail.provider, to: toRaw.toLowerCase() });
       return true;
     }
@@ -624,11 +629,16 @@ async function handleOwnerRoutes(ctx) {
       if (!isValidPhone(phone)) {
         throw new HttpError(400, 'Please enter a valid 10-digit Mobile Number to test.');
       }
-      const resSms = await sendPasswordResetSms(eff, {
-        to: phone,
-        username: 'pixgram_test',
-        code: testCode,
-      });
+      let resSms;
+      try {
+        resSms = await sendPasswordResetSms(eff, {
+          to: phone,
+          username: 'pixgram_test',
+          code: testCode,
+        });
+      } catch (err) {
+        throw new HttpError(502, err.message || 'SMS delivery failed');
+      }
       sendJson(res, 200, { ok: true, channel: 'sms', provider: resSms.provider, to: phone });
       return true;
     }

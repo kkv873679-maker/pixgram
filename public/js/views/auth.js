@@ -234,9 +234,9 @@ export function renderAuthView() {
                   showToast(otpMessage);
                   renderForgotView();
                 } catch (err) {
+                  otpMessage = `Error: ${err.message}`;
                   showToast(err.message, true);
-                  btn.disabled = false;
-                  btn.textContent = label;
+                  renderForgotView();
                 }
               },
             },
