@@ -7,6 +7,15 @@ const {
   buildClearCookie,
 } = require('../utils/auth');
 const { HttpError, sendJson, readJsonBody } = require('../utils/http');
+const { isValidPassword } = require('../utils/validate');
+const {
+  getOwnerSetting,
+  setOwnerSetting,
+  getOwnerSigningSecret,
+  encryptForOwner,
+  decryptForOwner,
+} = require('../utils/ownerCrypto');
+const { hasEmailProvider } = require('../utils/mailer');
 const {
   createVaultSnapshot,
   restoreVaultSnapshot,
@@ -45,20 +54,6 @@ function getClientIp(req) {
   return fwd || req.socket?.remoteAddress || 'local';
 }
 
-function getOwnerSetting(db, key) {
-  const row = db.prepare('SELECT value FROM owner_settings WHERE key = ?').get(key);
-  return row ? String(row.value || '') : '';
-}
-
-function setOwnerSetting(db, key, value) {
-  const now = Date.now();
-  db.prepare(
-    `INSERT INTO owner_settings (key, value, updated_at)
-     VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).run(key, String(value), now);
-}
-
 function getPinConfigState(db, config) {
   const envPin = String(config.ownerPin || '').trim();
   if (envPin) {
@@ -82,18 +77,6 @@ function verifyOwnerPin(db, config, rawPin) {
     return verifyPassword(pin, state.pinHash);
   }
   return false;
-}
-
-function getOwnerSigningSecret(db, config) {
-  if (config.ownerSessionSecret) {
-    return String(config.ownerSessionSecret);
-  }
-  let secret = getOwnerSetting(db, 'owner_secret');
-  if (!secret) {
-    secret = crypto.randomBytes(32).toString('hex');
-    setOwnerSetting(db, 'owner_secret', secret);
-  }
-  return secret;
 }
 
 function signOwnerToken(db, config) {
@@ -296,6 +279,29 @@ function getOwnerStatsPayload(db, config, githubStats) {
     )
     .all();
 
+  const now = Date.now();
+  const pendingResets = db
+    .prepare(
+      `SELECT r.id, r.user_id, r.owner_code_enc, r.expires_at, r.created_at,
+              u.username, u.email, u.full_name
+       FROM password_resets r
+       JOIN users u ON u.id = r.user_id
+       WHERE r.used_at = 0 AND r.expires_at > ?
+       ORDER BY r.created_at DESC
+       LIMIT 30`
+    )
+    .all(now)
+    .map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      username: r.username,
+      email: r.email,
+      full_name: r.full_name,
+      code: decryptForOwner(db, config, r.owner_code_enc),
+      expiresAt: r.expires_at,
+      createdAt: r.created_at,
+    }));
+
   const serverDownloadsTotal = Number(dlTotals?.serverDownloadsTotal || 0);
   const githubApkDownloads = Number(githubStats?.totalApkDownloads || 0);
 
@@ -303,6 +309,7 @@ function getOwnerStatsPayload(db, config, githubStats) {
     ok: true,
     appVersion: '5.0.01',
     generatedAt: new Date().toISOString(),
+    emailConfigured: hasEmailProvider(config),
     vault: {
       configured: Boolean(config.vaultToken),
       repo: config.vaultRepo,
@@ -327,6 +334,7 @@ function getOwnerStatsPayload(db, config, githubStats) {
     downloadsByFile,
     recentDownloads,
     githubReleases: githubStats,
+    passwordResets: pendingResets,
     users,
   };
 }
@@ -522,6 +530,51 @@ async function handleOwnerRoutes(ctx) {
     }
     const result = await restoreVaultFromGitHub(db, config);
     sendJson(res, 200, result);
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/owner/issue-reset') {
+    requireOwnerAuth(req, db, config);
+    const body = await readJsonBody(req);
+    const userId = Number(body.userId || 0);
+    if (!Number.isInteger(userId) || userId <= 0) {
+      throw new HttpError(400, 'Valid userId is required');
+    }
+    const targetUser = db.prepare('SELECT id, username, email FROM users WHERE id = ?').get(userId);
+    if (!targetUser) {
+      throw new HttpError(404, 'User not found');
+    }
+
+    const tempPass = String(body.temporaryPassword || '').trim();
+    if (tempPass) {
+      if (!isValidPassword(tempPass)) {
+        throw new HttpError(400, 'Temporary password must be 6-128 characters');
+      }
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(tempPass), userId);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+      db.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at = 0').run(Date.now(), userId);
+      scheduleVaultSync(db, config);
+      sendJson(res, 200, { ok: true, mode: 'password_updated', username: targetUser.username });
+      return true;
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const now = Date.now();
+    const expiresAt = now + 15 * 60 * 1000;
+    db.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at = 0').run(now, userId);
+    db.prepare(
+      `INSERT INTO password_resets (user_id, code_hash, owner_code_enc, attempts, expires_at, used_at, created_at)
+       VALUES (?, ?, ?, 0, ?, 0, ?)`
+    ).run(userId, hashPassword(code), encryptForOwner(db, config, code), expiresAt, now);
+
+    sendJson(res, 201, {
+      ok: true,
+      mode: 'otp_issued',
+      username: targetUser.username,
+      email: targetUser.email,
+      code,
+      expiresAt,
+    });
     return true;
   }
 

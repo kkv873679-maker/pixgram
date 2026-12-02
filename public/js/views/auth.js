@@ -24,8 +24,14 @@ function loadGoogleIdentityScript() {
 }
 
 export function renderAuthView() {
-  let mode = 'login';
+  let mode = 'login'; // 'login' | 'signup' | 'forgot'
   let googleClientId = '';
+  let forgotLookup = null;
+  let forgotIdentifier = '';
+  let activeRecoveryTab = 'otp';
+  let otpMessage = '';
+  let signupResultPending = null;
+
   const container = h('div', { className: 'auth-page' });
 
   api
@@ -38,10 +44,347 @@ export function renderAuthView() {
     })
     .catch(() => {});
 
+  function makePasswordField(placeholder, autoComplete = 'current-password') {
+    let showPass = false;
+    const input = h('input', {
+      className: 'input',
+      type: 'password',
+      placeholder,
+      required: true,
+      minLength: 6,
+      autoComplete,
+    });
+    const toggleBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'password-toggle',
+        onClick: () => {
+          showPass = !showPass;
+          input.type = showPass ? 'text' : 'password';
+          toggleBtn.textContent = showPass ? 'Hide' : 'Show';
+        },
+      },
+      'Show'
+    );
+    return { input, wrap: h('div', { className: 'password-wrap' }, input, toggleBtn) };
+  }
+
+  function renderBackupSavedCard(authRes) {
+    container.innerHTML = '';
+    const key = authRes.backup_recovery_key || '';
+    const card = h(
+      'div',
+      { className: 'auth-card' },
+      h(
+        'div',
+        { className: 'auth-header' },
+        h('div', { style: { display: 'inline-flex', padding: '12px', borderRadius: '50%', background: 'var(--bg-elevated)', marginBottom: '10px' } }, icons.lock(28)),
+        h('div', { className: 'brand-wordmark', style: { fontSize: '26px', justifyContent: 'center' } }, 'Save Your Backup Key'),
+        h(
+          'p',
+          { className: 'user-row-sub', style: { marginTop: '8px', whiteSpace: 'normal', lineHeight: '1.45' } },
+          'Agar kabhi password bhool jao toh bina naya email banaye isi Backup Key se apna account turant recover kar sakte ho. Iska screenshot le lo ya copy karke rakho:'
+        )
+      ),
+      h(
+        'div',
+        {
+          style: {
+            margin: '14px 0',
+            padding: '14px',
+            borderRadius: '12px',
+            border: '1px dashed var(--accent-primary)',
+            background: 'var(--bg-elevated)',
+            textAlign: 'center',
+            fontFamily: 'monospace',
+            fontSize: '22px',
+            fontWeight: '800',
+            letterSpacing: '2px',
+          },
+        },
+        key
+      ),
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-secondary btn-full',
+            onClick: async () => {
+              try {
+                await navigator.clipboard.writeText(key);
+                showToast('Backup key copied!');
+              } catch {
+                showToast(`Copy manually: ${key}`);
+              }
+            },
+          },
+          'Copy Backup Recovery Key'
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-primary btn-full',
+            onClick: () => {
+              signupResultPending = null;
+              setAuthData(authRes);
+              navigate('/', { replace: true });
+            },
+          },
+          'Saved! Open PixGram'
+        )
+      )
+    );
+    container.appendChild(card);
+  }
+
+  function renderForgotView() {
+    container.innerHTML = '';
+
+    const idInput = h('input', {
+      className: 'input',
+      type: 'text',
+      value: forgotIdentifier,
+      placeholder: 'Email (Gmail) or @username',
+      required: true,
+      autoComplete: 'username',
+    });
+
+    const lookupBtn = h(
+      'button',
+      { type: 'submit', className: 'btn btn-primary btn-full', style: { padding: '10px 16px' } },
+      forgotLookup ? 'Search Another Account' : 'Find Account'
+    );
+
+    const lookupForm = h(
+      'form',
+      {
+        onSubmit: async (e) => {
+          e.preventDefault();
+          const id = idInput.value.trim();
+          if (!id) return;
+          lookupBtn.disabled = true;
+          lookupBtn.textContent = 'Checking...';
+          try {
+            const res = await api.post('/api/auth/forgot-password/lookup', { identifier: id });
+            forgotIdentifier = id;
+            forgotLookup = res;
+            otpMessage = '';
+            if (res.hasQuestion) activeRecoveryTab = 'question';
+            else if (res.hasBackupKey) activeRecoveryTab = 'backup_key';
+            else activeRecoveryTab = 'otp';
+            renderForgotView();
+          } catch (err) {
+            showToast(err.message, true);
+            lookupBtn.disabled = false;
+            lookupBtn.textContent = forgotLookup ? 'Search Another Account' : 'Find Account';
+          }
+        },
+      },
+      h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Email (Gmail) or Username'), idInput),
+      lookupBtn
+    );
+
+    let resetSection = null;
+    if (forgotLookup) {
+      const methods = [];
+      if (forgotLookup.hasQuestion) methods.push({ id: 'question', label: 'Security Question' });
+      if (forgotLookup.hasBackupKey) methods.push({ id: 'backup_key', label: 'Backup Key' });
+      methods.push({ id: 'otp', label: '6-Digit Code' });
+
+      const tabsRow = h(
+        'div',
+        { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '12px' } },
+        ...methods.map((m) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              className: activeRecoveryTab === m.id ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm',
+              onClick: () => {
+                activeRecoveryTab = m.id;
+                renderForgotView();
+              },
+            },
+            m.label
+          )
+        )
+      );
+
+      let otpTriggerBlock = null;
+      if (activeRecoveryTab === 'otp') {
+        const sendOtpBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-secondary btn-full',
+            style: { marginBottom: '10px' },
+            onClick: async () => {
+              sendOtpBtn.disabled = true;
+              sendOtpBtn.textContent = 'Requesting 6-digit code...';
+              try {
+                const res = await api.post('/api/auth/forgot-password', { identifier: forgotIdentifier });
+                otpMessage = res.message || 'Reset code generated!';
+                showToast(otpMessage);
+                renderForgotView();
+              } catch (err) {
+                showToast(err.message, true);
+                sendOtpBtn.disabled = false;
+                sendOtpBtn.textContent = 'Send / Request 6-Digit Code';
+              }
+            },
+          },
+          'Send / Request 6-Digit Reset Code'
+        );
+        otpTriggerBlock = h(
+          'div',
+          {},
+          sendOtpBtn,
+          otpMessage
+            ? h(
+                'div',
+                {
+                  style: {
+                    padding: '9px 11px',
+                    borderRadius: '10px',
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-subtle)',
+                    fontSize: '12.5px',
+                    lineHeight: '1.4',
+                    marginBottom: '10px',
+                  },
+                },
+                otpMessage
+              )
+            : null
+        );
+      }
+
+      const secretPlaceholder =
+        activeRecoveryTab === 'question'
+          ? 'Enter your secret answer'
+          : activeRecoveryTab === 'backup_key'
+            ? 'Enter Backup Key (e.g. PG-XXXX-XXXX)'
+            : 'Enter 6-digit Reset Code (OTP)';
+      const secretLabel =
+        activeRecoveryTab === 'question'
+          ? `Question: ${forgotLookup.question}`
+          : activeRecoveryTab === 'backup_key'
+            ? 'Backup Recovery Key'
+            : '6-Digit Reset Code (Email / Owner Panel)';
+
+      const secretInput = h('input', {
+        className: 'input',
+        type: 'text',
+        placeholder: secretPlaceholder,
+        required: true,
+        autoComplete: 'off',
+      });
+      const newPassField = makePasswordField('New Password (min 6 chars)', 'new-password');
+      const resetSubmitBtn = h(
+        'button',
+        { type: 'submit', className: 'btn btn-primary btn-full', style: { padding: '10px 16px' } },
+        'Reset Password & Log in'
+      );
+
+      const resetForm = h(
+        'form',
+        {
+          onSubmit: async (e) => {
+            e.preventDefault();
+            resetSubmitBtn.disabled = true;
+            resetSubmitBtn.textContent = 'Resetting password...';
+            try {
+              const res = await api.post('/api/auth/reset-password', {
+                identifier: forgotIdentifier,
+                method: activeRecoveryTab,
+                secret: secretInput.value.trim(),
+                newPassword: newPassField.input.value,
+              });
+              showToast('Password updated! Logging you in...');
+              setAuthData(res);
+              navigate('/', { replace: true });
+            } catch (err) {
+              showToast(err.message, true);
+              resetSubmitBtn.disabled = false;
+              resetSubmitBtn.textContent = 'Reset Password & Log in';
+            }
+          },
+        },
+        h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, secretLabel), secretInput),
+        h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'New Password'), newPassField.wrap),
+        resetSubmitBtn
+      );
+
+      resetSection = h(
+        'div',
+        { style: { marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' } },
+        h(
+          'div',
+          { style: { fontSize: '13px', marginBottom: '10px', color: 'var(--text-secondary)' } },
+          `Account: @${forgotLookup.username} (${forgotLookup.maskedEmail})`
+        ),
+        tabsRow,
+        otpTriggerBlock,
+        resetForm
+      );
+    }
+
+    const card = h(
+      'div',
+      { className: 'auth-card' },
+      h(
+        'div',
+        { className: 'auth-header' },
+        h('div', { style: { display: 'inline-flex', padding: '12px', borderRadius: '50%', border: '2px solid var(--text-primary)', marginBottom: '10px' } }, icons.lock(24)),
+        h('div', { style: { fontSize: '18px', fontWeight: '700' } }, 'Trouble logging in?'),
+        h(
+          'p',
+          { className: 'user-row-sub', style: { marginTop: '6px', whiteSpace: 'normal', lineHeight: '1.4' } },
+          'Apna Email ya Username daalein. Security Question, Backup Key, ya 6-digit OTP code se password reset karein.'
+        )
+      ),
+      lookupForm,
+      resetSection,
+      h(
+        'div',
+        { style: { textAlign: 'center', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' } },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-secondary btn-sm btn-full',
+            onClick: () => {
+              forgotLookup = null;
+              otpMessage = '';
+              mode = 'login';
+              renderForm();
+            },
+          },
+          'Back to Log in'
+        )
+      )
+    );
+
+    container.appendChild(card);
+  }
+
   function renderForm() {
+    if (signupResultPending) {
+      renderBackupSavedCard(signupResultPending);
+      return;
+    }
+    if (mode === 'forgot') {
+      renderForgotView();
+      return;
+    }
+
     container.innerHTML = '';
     const isSignup = mode === 'signup';
-    let showPass = false;
     let usernameManuallyEdited = false;
 
     const emailInput = h('input', {
@@ -90,28 +433,20 @@ export function renderAuthView() {
       });
     }
 
-    const passwordInput = h('input', {
+    const recoveryQuestionInput = h('input', {
       className: 'input',
-      type: 'password',
-      placeholder: 'Password (min 6 chars)',
-      required: true,
-      minLength: 6,
-      autoComplete: isSignup ? 'new-password' : 'current-password',
+      type: 'text',
+      placeholder: 'e.g. Favourite school friend or city?',
+      maxLength: 120,
+    });
+    const recoveryAnswerInput = h('input', {
+      className: 'input',
+      type: 'text',
+      placeholder: 'Secret answer (used if you forget password)',
+      maxLength: 80,
     });
 
-    const togglePassBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'password-toggle',
-        onClick: () => {
-          showPass = !showPass;
-          passwordInput.type = showPass ? 'text' : 'password';
-          togglePassBtn.textContent = showPass ? 'Hide' : 'Show';
-        },
-      },
-      'Show'
-    );
+    const passField = makePasswordField('Password (min 6 chars)', isSignup ? 'new-password' : 'current-password');
 
     const submitBtn = h(
       'button',
@@ -132,12 +467,20 @@ export function renderAuthView() {
                   email: emailInput.value.trim(),
                   full_name: fullNameInput.value.trim(),
                   username: signupUsernameInput.value.trim(),
-                  password: passwordInput.value,
+                  password: passField.input.value,
+                  recovery_question: recoveryQuestionInput.value.trim(),
+                  recovery_answer: recoveryAnswerInput.value.trim(),
                 })
               : await api.post('/api/auth/login', {
                   identifier: loginIdentifierInput.value.trim(),
-                  password: passwordInput.value,
+                  password: passField.input.value,
                 });
+
+            if (isSignup && res.backup_recovery_key) {
+              signupResultPending = res;
+              renderBackupSavedCard(res);
+              return;
+            }
             setAuthData(res);
             navigate('/', { replace: true });
           } catch (err) {
@@ -159,13 +502,46 @@ export function renderAuthView() {
             h('label', { className: 'field-label' }, 'Email (Gmail) or Username'),
             loginIdentifierInput
           ),
-      h(
-        'div',
-        { className: 'field-group' },
-        h('label', { className: 'field-label' }, 'Password'),
-        h('div', { className: 'password-wrap' }, passwordInput, togglePassBtn)
-      ),
-      submitBtn
+      h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Password'), passField.wrap),
+      isSignup
+        ? h(
+            'details',
+            { style: { marginBottom: '12px', fontSize: '12.5px', color: 'var(--text-secondary)' } },
+            h('summary', { style: { cursor: 'pointer', marginBottom: '8px' } }, 'Optional: Add Password Recovery Question'),
+            h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Security Question'), recoveryQuestionInput),
+            h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Secret Answer'), recoveryAnswerInput)
+          )
+        : null,
+      submitBtn,
+      !isSignup
+        ? h(
+            'div',
+            { style: { textAlign: 'center', marginTop: '12px' } },
+            h(
+              'button',
+              {
+                type: 'button',
+                style: {
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--accent-primary)',
+                  fontSize: '13px',
+                  fontWeight: '600',
+                  cursor: 'pointer',
+                  padding: '4px 8px',
+                },
+                onClick: () => {
+                  forgotIdentifier = loginIdentifierInput.value.trim();
+                  forgotLookup = null;
+                  otpMessage = '';
+                  mode = 'forgot';
+                  renderForm();
+                },
+              },
+              'Forgot password?'
+            )
+          )
+        : null
     );
 
     const googleSlot = h('div', { style: { marginTop: '14px' } });
@@ -248,7 +624,7 @@ export function renderAuthView() {
               renderForm();
             },
           },
-          isSignup ? 'Already have an account? Log in' : "New to PixGram? Sign up with Email"
+          isSignup ? 'Already have an account? Log in' : 'New to PixGram? Sign up with Email'
         )
       )
     );

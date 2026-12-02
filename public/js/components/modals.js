@@ -942,6 +942,162 @@ export function openCreateHighlightModal({ onCreated } = {}) {
   createModalShell('New Story Highlight', form);
 }
 
+export function openPasswordRecoveryModal() {
+  const me = store.user;
+  if (!me) return;
+
+  const statusNote = h('p', { className: 'user-row-sub', style: { whiteSpace: 'normal', marginBottom: '12px' } }, 'Loading recovery status...');
+  const questionInput = h('input', {
+    className: 'input',
+    type: 'text',
+    placeholder: 'e.g. Favourite school friend or city?',
+    maxLength: 120,
+    required: true,
+  });
+  const answerInput = h('input', {
+    className: 'input',
+    type: 'text',
+    placeholder: 'Your secret answer (remember this!)',
+    maxLength: 80,
+    required: true,
+  });
+  const saveRecoveryBtn = h('button', { type: 'submit', className: 'btn btn-primary btn-full' }, 'Save Security Question');
+
+  const keyBox = h('div', {
+    style: {
+      display: 'none',
+      padding: '10px 12px',
+      borderRadius: '10px',
+      border: '1px dashed var(--accent-primary)',
+      background: 'var(--bg-elevated)',
+      textAlign: 'center',
+      fontFamily: 'monospace',
+      fontSize: '18px',
+      fontWeight: '700',
+      letterSpacing: '1.5px',
+      marginTop: '8px',
+    },
+  });
+
+  const regenKeyBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-secondary btn-full',
+      onClick: async () => {
+        regenKeyBtn.disabled = true;
+        try {
+          const res = await api.post('/api/auth/recovery', { regenerateBackupKey: true });
+          const k = res.backup_recovery_key || '';
+          keyBox.textContent = `New Backup Key: ${k}`;
+          keyBox.style.display = 'block';
+          try {
+            await navigator.clipboard.writeText(k);
+            showToast('New Backup Key generated & copied!');
+          } catch {
+            showToast('New Backup Key generated — save it safely!');
+          }
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          regenKeyBtn.disabled = false;
+        }
+      },
+    },
+    'Generate New Backup Recovery Key'
+  );
+
+  const curPassInput = h('input', {
+    className: 'input',
+    type: 'password',
+    placeholder: 'Current password',
+    required: true,
+    autoComplete: 'current-password',
+  });
+  const newPassInput = h('input', {
+    className: 'input',
+    type: 'password',
+    placeholder: 'New password (min 6 chars)',
+    required: true,
+    minLength: 6,
+    autoComplete: 'new-password',
+  });
+  const changePassBtn = h('button', { type: 'submit', className: 'btn btn-secondary btn-full' }, 'Update Password');
+
+  const body = h(
+    'div',
+    { style: { display: 'flex', flexDirection: 'column', gap: '16px' } },
+    statusNote,
+    h(
+      'form',
+      {
+        onSubmit: async (e) => {
+          e.preventDefault();
+          saveRecoveryBtn.disabled = true;
+          try {
+            await api.post('/api/auth/recovery', {
+              question: questionInput.value.trim(),
+              answer: answerInput.value.trim(),
+            });
+            answerInput.value = '';
+            showToast('Security question saved!');
+            statusNote.textContent = 'Security Question & Backup Recovery active — aap Forgot Password se bina email ke bhi recover kar sakte ho.';
+          } catch (err) {
+            showToast(err.message, true);
+          } finally {
+            saveRecoveryBtn.disabled = false;
+          }
+        },
+      },
+      h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Security Question'), questionInput),
+      h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Secret Answer'), answerInput),
+      saveRecoveryBtn
+    ),
+    h('div', { style: { borderTop: '1px solid var(--border-subtle)', paddingTop: '12px' } }, regenKeyBtn, keyBox),
+    h(
+      'form',
+      {
+        style: { borderTop: '1px solid var(--border-subtle)', paddingTop: '12px' },
+        onSubmit: async (e) => {
+          e.preventDefault();
+          changePassBtn.disabled = true;
+          try {
+            await api.post('/api/auth/change-password', {
+              currentPassword: curPassInput.value,
+              newPassword: newPassInput.value,
+            });
+            curPassInput.value = '';
+            newPassInput.value = '';
+            showToast('Password updated!');
+          } catch (err) {
+            showToast(err.message, true);
+          } finally {
+            changePassBtn.disabled = false;
+          }
+        },
+      },
+      h('div', { style: { fontWeight: '600', marginBottom: '8px', fontSize: '14px' } }, 'Change Password'),
+      h('div', { className: 'field-group' }, curPassInput),
+      h('div', { className: 'field-group' }, newPassInput),
+      changePassBtn
+    )
+  );
+
+  api
+    .get('/api/auth/recovery')
+    .then((r) => {
+      if (r.question) questionInput.value = r.question;
+      statusNote.textContent = r.hasQuestion
+        ? 'Security Question & Backup Key ready! Password bhoolne par turant reset ho sakta hai.'
+        : 'Security Question set kar lo taaki kabhi password bhoolne par aap khud 10 second me account wapas pa sako.';
+    })
+    .catch(() => {
+      statusNote.textContent = 'Configure security question or change password below.';
+    });
+
+  createModalShell('Password & Account Recovery', body);
+}
+
 export function openMainMenuModal({ onPrivacyChanged } = {}) {
   const me = store.user;
   if (!me) return;
@@ -1141,6 +1297,19 @@ export function openMainMenuModal({ onPrivacyChanged } = {}) {
       },
       h('span', { className: 'menu-item-left' }, icons.lock(20), 'Account Privacy'),
       privacyLabel
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'menu-item-btn',
+        onClick: () => {
+          closeModal();
+          openPasswordRecoveryModal();
+        },
+      },
+      h('span', { className: 'menu-item-left' }, icons.lock(20), 'Password & Account Recovery'),
+      icons.chevronRight(16)
     ),
     h(
       'div',

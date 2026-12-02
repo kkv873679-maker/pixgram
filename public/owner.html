@@ -332,6 +332,45 @@
         <div>
           <div class="panel">
             <div class="panel-header">
+              <h2 class="panel-title">Forgot Password Requests (<span id="resetsCountBadge">0</span>)</h2>
+              <span id="emailModePill" class="pill">OTP Queue</span>
+            </div>
+            <p class="muted" style="margin-top:0;">
+              Agar koi user password bhool jaye aur Login page par <strong>Forgot password?</strong> dabaye, toh uska 6-digit Reset OTP Code yahan dikhega.
+            </p>
+            <div class="table-wrap" style="max-height:220px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th>Email</th>
+                    <th>6-Digit Code</th>
+                    <th>Expires</th>
+                  </tr>
+                </thead>
+                <tbody id="resetsTbody">
+                  <tr><td colspan="4" class="muted">No active reset requests right now.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="userResetBox" class="panel hidden">
+            <div class="panel-header">
+              <h2 id="userResetTitle" class="panel-title">Reset Account Password</h2>
+              <button id="closeResetBoxBtn" type="button" style="padding:4px 10px;">✕</button>
+            </div>
+            <div class="row-wrap" style="margin-bottom:10px;">
+              <button id="btnIssueUserOtp" class="btn-primary" type="button">Generate 6-Digit Reset OTP</button>
+            </div>
+            <div class="row-wrap">
+              <input id="tempPasswordInput" type="text" placeholder="Or set temp password (min 6 chars)" style="flex:1; min-width:190px;" minlength="6" />
+              <button id="btnSetTempPass" class="btn-green" type="button">Set Temporary Password</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
               <h2 class="panel-title">Registered User IDs (<span id="usersCountBadge">0</span>)</h2>
               <input id="userSearchInput" type="text" placeholder="Search @username, email, name..." style="max-width:250px; padding:7px 11px; font-size:0.84rem;" />
             </div>
@@ -344,10 +383,11 @@
                     <th>Email</th>
                     <th>Posts / Followers</th>
                     <th>Joined</th>
+                    <th>Reset</th>
                   </tr>
                 </thead>
                 <tbody id="usersTbody">
-                  <tr><td colspan="5" class="muted">Loading users...</td></tr>
+                  <tr><td colspan="6" class="muted">Loading users...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -519,7 +559,7 @@
       $('usersCountBadge').textContent = String(filtered.length);
       const tbody = $('usersTbody');
       if (!filtered.length) {
-        tbody.innerHTML = '<tr><td colspan="5" class="muted">No matching user accounts.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">No matching user accounts.</td></tr>';
         return;
       }
 
@@ -548,9 +588,53 @@
             <td>${esc(u.email)}</td>
             <td>${esc(u.postsCount)} posts · ${esc(u.followersCount)} followers</td>
             <td class="muted">${esc(fmtDate(u.created_at))}</td>
+            <td><button type="button" class="btn-open-reset" data-uid="${esc(u.id)}" data-uname="${esc(u.username)}" style="padding:5px 10px; font-size:0.78rem;">Reset</button></td>
           </tr>
         `;
       }).join('');
+
+      tbody.querySelectorAll('.btn-open-reset').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.selectedResetUserId = Number(btn.dataset.uid);
+          $('userResetTitle').textContent = `Password Help: @${btn.dataset.uname}`;
+          $('tempPasswordInput').value = '';
+          $('userResetBox').classList.remove('hidden');
+          $('userResetBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      });
+    }
+
+    function renderPasswordResets(data) {
+      const resets = data.passwordResets || [];
+      $('resetsCountBadge').textContent = String(resets.length);
+      $('emailModePill').textContent = data.emailConfigured ? 'Email SMTP + Owner Queue' : 'Owner Panel OTP';
+      const tbody = $('resetsTbody');
+      if (!resets.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="muted">No active Forgot Password OTP requests right now.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = resets.map((r) => `
+        <tr>
+          <td><strong>@${esc(r.username)}</strong></td>
+          <td>${esc(r.email)}</td>
+          <td>
+            <code style="font-size:1rem; font-weight:800; letter-spacing:2px; color:#86efac;">${esc(r.code || '-')}</code>
+            ${r.code ? `<button type="button" class="btn-copy-otp" data-code="${esc(r.code)}" style="padding:3px 8px; font-size:0.74rem; margin-left:6px;">Copy</button>` : ''}
+          </td>
+          <td class="muted">${esc(fmtDate(r.expiresAt))}</td>
+        </tr>
+      `).join('');
+
+      tbody.querySelectorAll('.btn-copy-otp').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(btn.dataset.code || '');
+            showGlobalAlert(`OTP ${btn.dataset.code} copied!`, 'ok');
+          } catch {
+            showGlobalAlert(`OTP Code: ${btn.dataset.code}`, 'ok');
+          }
+        });
+      });
     }
 
     function renderStats(data) {
@@ -616,6 +700,7 @@
         }).join('');
       }
 
+      renderPasswordResets(data);
       renderUsers();
     }
 
@@ -699,6 +784,54 @@
     });
 
     $('userSearchInput').addEventListener('input', renderUsers);
+
+    $('closeResetBoxBtn').addEventListener('click', () => {
+      $('userResetBox').classList.add('hidden');
+      state.selectedResetUserId = 0;
+    });
+
+    $('btnIssueUserOtp').addEventListener('click', async () => {
+      if (!state.selectedResetUserId) return;
+      const btn = $('btnIssueUserOtp');
+      btn.disabled = true;
+      try {
+        const r = await api('/api/owner/issue-reset', {
+          method: 'POST',
+          body: JSON.stringify({ userId: state.selectedResetUserId }),
+        });
+        await loadDashboard();
+        showGlobalAlert(`6-digit OTP issued for @${r.username}: ${r.code} (15 min valid)`, 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('btnSetTempPass').addEventListener('click', async () => {
+      if (!state.selectedResetUserId) return;
+      const pw = $('tempPasswordInput').value.trim();
+      if (pw.length < 6) {
+        showGlobalAlert('Temporary password kam se kam 6 characters ka hona chahiye.', 'warn');
+        return;
+      }
+      const btn = $('btnSetTempPass');
+      btn.disabled = true;
+      try {
+        const r = await api('/api/owner/issue-reset', {
+          method: 'POST',
+          body: JSON.stringify({ userId: state.selectedResetUserId, temporaryPassword: pw }),
+        });
+        $('tempPasswordInput').value = '';
+        $('userResetBox').classList.add('hidden');
+        await loadDashboard();
+        showGlobalAlert(`@${r.username} ka password reset ho gaya!`, 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     $('btnSyncVault').addEventListener('click', async () => {
       const btn = $('btnSyncVault');

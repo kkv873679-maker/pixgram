@@ -5,6 +5,7 @@ const VAULT_VERSION = 1;
 const SNAPSHOT_TABLES = [
   'owner_settings',
   'users',
+  'account_recovery',
   'posts',
   'post_media',
   'follows',
@@ -484,6 +485,22 @@ function restoreVaultSnapshot(db, rawSnapshot) {
       for (const row of tables.chat_themes) {
         if (!row || !row.pair_key) continue;
         stmt.run(...cols.map((c) => row[c]));
+      }
+    }
+
+    // 14b. Account recovery (security question & backup key hashes)
+    if (Array.isArray(tables.account_recovery)) {
+      const cols = getTableColumns(db, 'account_recovery');
+      const stmt = buildInsertStmt(db, 'account_recovery', cols, 'OR IGNORE');
+      for (const row of tables.account_recovery) {
+        const userId = remapFk(userIdMap, row?.user_id);
+        if (!userId) continue;
+        const patched = {
+          ...row,
+          user_id: userId,
+          updated_at: Number(row.updated_at || Date.now()),
+        };
+        stmt.run(...cols.map((c) => patched[c] ?? ''));
       }
     }
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pixgram-shell-v5.0.01';
+const CACHE_NAME = 'pixgram-shell-v5.0.01-r2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -62,6 +62,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/uploads/') ||
     url.pathname.startsWith('/apk-assets/') ||
+    url.pathname.startsWith('/owner') ||
     request.headers.has('range')
   ) {
     return;

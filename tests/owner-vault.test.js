@@ -330,4 +330,172 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       fs.rmSync(tmpOwnerState, { recursive: true, force: true });
     }
   });
+
+  it('supports Instagram-style Forgot Password via Backup Key, Security Question, Owner OTP & Vault restore', async () => {
+    const tmp1 = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-forgot-1-'));
+    const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-forgot-2-'));
+    const app1 = createApp({
+      dataDir: tmp1,
+      seed: false,
+      autoRestore: false,
+      ownerPin: '123456',
+      ownerSessionSecret: 'forgot-secret-key',
+    });
+    const srv1 = await startTestServer(app1.server);
+
+    let snapshot = null;
+    let backupKey = '';
+    try {
+      const user = new HttpClient(srv1.baseUrl);
+      const signup = await user.req('/api/auth/register', {
+        method: 'POST',
+        json: {
+          email: 'pappu@gmail.com',
+          username: 'pappu_comedy',
+          full_name: 'Pappu',
+          password: 'oldpassword1',
+          recovery_question: 'Favourite shop in Gabhana?',
+          recovery_answer: 'KK Stationery',
+        },
+      });
+      assert.equal(signup.status, 201);
+      assert.match(signup.data.backup_recovery_key, /^PG-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+      backupKey = signup.data.backup_recovery_key;
+
+      // Change password while logged in
+      const cpRes = await user.req('/api/auth/change-password', {
+        method: 'POST',
+        json: { currentPassword: 'oldpassword1', newPassword: 'midpassword2' },
+      });
+      assert.equal(cpRes.status, 200);
+
+      await user.req('/api/auth/logout', { method: 'POST' });
+
+      // Forgot password lookup
+      const guest = new HttpClient(srv1.baseUrl);
+      const lookup = await guest.req('/api/auth/forgot-password/lookup', {
+        method: 'POST',
+        json: { identifier: 'pappu@gmail.com' },
+      });
+      assert.equal(lookup.status, 200);
+      assert.equal(lookup.data.hasQuestion, true);
+      assert.equal(lookup.data.question, 'Favourite shop in Gabhana?');
+      assert.equal(lookup.data.hasBackupKey, true);
+
+      // Wrong security answer fails 401
+      const wrongQ = await guest.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: 'pappu_comedy',
+          method: 'question',
+          secret: 'wrong answer',
+          newPassword: 'newpassword3',
+        },
+      });
+      assert.equal(wrongQ.status, 401);
+
+      // Valid security answer (case-insensitive) resets password
+      const okQ = await guest.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: 'pappu_comedy',
+          method: 'question',
+          secret: 'kk stationery',
+          newPassword: 'newpassword3',
+        },
+      });
+      assert.equal(okQ.status, 200);
+      assert.equal(okQ.data.user.username, 'pappu_comedy');
+
+      // OTP flow: never leaks code publicly, visible inside authenticated /owner
+      const anon = new HttpClient(srv1.baseUrl);
+      const otpReq = await anon.req('/api/auth/forgot-password', {
+        method: 'POST',
+        json: { identifier: 'pappu@gmail.com' },
+      });
+      assert.equal(otpReq.status, 200);
+      assert.equal(otpReq.data.code, undefined);
+      assert.equal(otpReq.data.delivery, 'owner_panel');
+
+      const owner = new HttpClient(srv1.baseUrl);
+      const oLogin = await owner.req('/api/owner/login', {
+        method: 'POST',
+        json: { pin: '123456' },
+      });
+      owner.bearer = oLogin.data.token;
+
+      const oStats = await owner.req('/api/owner/stats');
+      assert.equal(oStats.status, 200);
+      assert.equal(oStats.data.passwordResets.length, 1);
+      const issuedCode = oStats.data.passwordResets[0].code;
+      assert.match(issuedCode, /^\d{6}$/);
+
+      // Reset using OTP from owner panel
+      const okOtp = await anon.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: 'pappu@gmail.com',
+          method: 'otp',
+          secret: issuedCode,
+          newPassword: 'otpPassword4',
+        },
+      });
+      assert.equal(okOtp.status, 200);
+
+      // Re-using same OTP fails
+      const reuseOtp = await anon.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: 'pappu@gmail.com',
+          method: 'otp',
+          secret: issuedCode,
+          newPassword: 'otpPassword5',
+        },
+      });
+      assert.equal(reuseOtp.status, 400);
+
+      // Owner export preserves account_recovery
+      const exp = await owner.req('/api/owner/export');
+      snapshot = exp.data;
+      assert.equal(snapshot.tables.account_recovery.length, 1);
+    } finally {
+      if (typeof app1.server.closeAllConnections === 'function') app1.server.closeAllConnections();
+      await app1.close();
+      fs.rmSync(tmp1, { recursive: true, force: true });
+    }
+
+    // Restored DB retains backup recovery key!
+    const app2 = createApp({
+      dataDir: tmp2,
+      seed: false,
+      autoRestore: false,
+      ownerPin: '123456',
+      ownerSessionSecret: 'forgot-secret-key',
+    });
+    const srv2 = await startTestServer(app2.server);
+    try {
+      const owner2 = new HttpClient(srv2.baseUrl);
+      await owner2.req('/api/owner/login', { method: 'POST', json: { pin: '123456' } });
+      const resRestore = await owner2.req('/api/owner/restore', { method: 'POST', json: snapshot });
+      assert.equal(resRestore.data.usersInserted, 1);
+
+      // User forgets password after restore and uses saved Backup Key (lowercase without dashes)
+      const guest2 = new HttpClient(srv2.baseUrl);
+      const resetViaKey = await guest2.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: 'pappu@gmail.com',
+          method: 'backup_key',
+          secret: backupKey.toLowerCase().replace(/-/g, ''),
+          newPassword: 'recoveredPassword6',
+        },
+      });
+      assert.equal(resetViaKey.status, 200);
+      assert.equal(resetViaKey.data.user.username, 'pappu_comedy');
+    } finally {
+      if (typeof app2.server.closeAllConnections === 'function') app2.server.closeAllConnections();
+      await app2.close();
+      fs.rmSync(tmp2, { recursive: true, force: true });
+    }
+  });
 });

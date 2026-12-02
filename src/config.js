@@ -40,6 +40,13 @@ function getConfig(overrides = {}) {
     vaultToken: overrides.vaultToken !== undefined ? overrides.vaultToken : (process.env.PIXGRAM_VAULT_TOKEN || process.env.GITHUB_TOKEN || ''),
     vaultRepo: overrides.vaultRepo || process.env.PIXGRAM_VAULT_REPO || 'kkv873679-maker/pixgram-vault',
     githubRepo: overrides.githubRepo || process.env.PIXGRAM_GITHUB_REPO || 'kkv873679-maker/pixgram',
+    resendApiKey: overrides.resendApiKey !== undefined ? overrides.resendApiKey : (process.env.RESEND_API_KEY || ''),
+    brevoApiKey: overrides.brevoApiKey !== undefined ? overrides.brevoApiKey : (process.env.BREVO_API_KEY || ''),
+    smtpHost: overrides.smtpHost !== undefined ? overrides.smtpHost : (process.env.SMTP_HOST || ''),
+    smtpPort: Number(overrides.smtpPort || process.env.SMTP_PORT || 465),
+    smtpUser: overrides.smtpUser !== undefined ? overrides.smtpUser : (process.env.SMTP_USER || ''),
+    smtpPass: overrides.smtpPass !== undefined ? overrides.smtpPass : (process.env.SMTP_PASS || ''),
+    smtpFrom: overrides.smtpFrom !== undefined ? overrides.smtpFrom : (process.env.SMTP_FROM || ''),
   };
 }
 

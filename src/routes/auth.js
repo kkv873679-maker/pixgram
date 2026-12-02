@@ -17,8 +17,67 @@ const {
   isValidPassword,
   sanitizeText,
 } = require('../utils/validate');
-const { getBadgeCounts, getProfileSummary } = require('./helpers');
+const { getBadgeCounts, getProfileSummary, requireAuth } = require('./helpers');
 const { scheduleVaultSync } = require('../utils/vault');
+const { encryptForOwner } = require('../utils/ownerCrypto');
+const { hasEmailProvider, sendPasswordResetEmail } = require('../utils/mailer');
+
+const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateBackupRecoveryKey() {
+  const bytes = crypto.randomBytes(8);
+  let out = '';
+  for (let i = 0; i < 8; i += 1) {
+    out += KEY_ALPHABET[bytes[i] % KEY_ALPHABET.length];
+  }
+  return `PG-${out.slice(0, 4)}-${out.slice(4, 8)}`;
+}
+
+function normalizeRecoveryKey(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function normalizeSecurityAnswer(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function maskEmail(email) {
+  const s = String(email || '').trim();
+  const at = s.indexOf('@');
+  if (at <= 1) return s;
+  const local = s.slice(0, at);
+  const domain = s.slice(at + 1);
+  return `${local[0]}${'*'.repeat(Math.min(Math.max(local.length - 1, 2), 5))}@${domain}`;
+}
+
+function findUserByIdentifier(db, rawIdentifier) {
+  const identifier = String(rawIdentifier || '').trim().toLowerCase().replace(/^@/, '');
+  if (!identifier) return null;
+  return toPlain(
+    db.prepare('SELECT * FROM users WHERE username = ? OR email = ? LIMIT 1').get(identifier, identifier)
+  );
+}
+
+function upsertRecoveryRow(db, userId, updates = {}) {
+  const existing = db.prepare('SELECT * FROM account_recovery WHERE user_id = ?').get(userId);
+  const question = updates.question !== undefined ? updates.question : existing?.question || '';
+  const answerHash = updates.answerHash !== undefined ? updates.answerHash : existing?.answer_hash || '';
+  const backupKeyHash =
+    updates.backupKeyHash !== undefined ? updates.backupKeyHash : existing?.backup_key_hash || '';
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO account_recovery (user_id, question, answer_hash, backup_key_hash, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       question = excluded.question,
+       answer_hash = excluded.answer_hash,
+       backup_key_hash = excluded.backup_key_hash,
+       updated_at = excluded.updated_at`
+  ).run(userId, question, answerHash, backupKeyHash, now);
+}
 
 function deriveUniqueUsername(db, rawBase) {
   let base = String(rawBase || '')
@@ -113,6 +172,20 @@ async function handleAuthRoutes(ctx) {
       .run(username, email, passwordHash, displayName, avatarUrl, now);
 
     const userId = Number(info.lastInsertRowid);
+    const recoveryQuestion = sanitizeText(body.recovery_question, 120);
+    const recoveryAnswer = normalizeSecurityAnswer(body.recovery_answer);
+    if (recoveryQuestion && recoveryAnswer.length < 2) {
+      db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+      throw new HttpError(400, 'Recovery secret answer must be at least 2 characters.');
+    }
+
+    const backupRecoveryKey = generateBackupRecoveryKey();
+    upsertRecoveryRow(db, userId, {
+      question: recoveryAnswer.length >= 2 ? recoveryQuestion || 'Your secret recovery hint' : '',
+      answerHash: recoveryAnswer.length >= 2 ? hashPassword(recoveryAnswer) : '',
+      backupKeyHash: hashPassword(normalizeRecoveryKey(backupRecoveryKey)),
+    });
+
     const { token } = createSession(db, userId, config.sessionTtlMs);
     const createdUser = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
     const profile = getProfileSummary(db, createdUser, userId);
@@ -121,7 +194,11 @@ async function handleAuthRoutes(ctx) {
     sendJson(
       res,
       201,
-      { user: profile, badges: getBadgeCounts(db, userId) },
+      {
+        user: profile,
+        badges: getBadgeCounts(db, userId),
+        backup_recovery_key: backupRecoveryKey,
+      },
       { 'Set-Cookie': buildSessionCookie(config.cookieName, token, Math.floor(config.sessionTtlMs / 1000), ctx.isSecure) }
     );
     return true;
@@ -206,6 +283,224 @@ async function handleAuthRoutes(ctx) {
       res,
       200,
       { user: profile, badges: getBadgeCounts(db, userRow.id) },
+      { 'Set-Cookie': buildSessionCookie(config.cookieName, token, Math.floor(config.sessionTtlMs / 1000), ctx.isSecure) }
+    );
+    return true;
+  }
+
+  if (method === 'GET' && pathOnly === '/api/auth/recovery') {
+    const me = requireAuth(ctx);
+    const rec = db.prepare('SELECT question, answer_hash, backup_key_hash, updated_at FROM account_recovery WHERE user_id = ?').get(me.id);
+    sendJson(res, 200, {
+      hasQuestion: Boolean(rec?.question && rec?.answer_hash),
+      question: rec?.question || '',
+      hasBackupKey: Boolean(rec?.backup_key_hash),
+      updatedAt: Number(rec?.updated_at || 0),
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/auth/recovery') {
+    const me = requireAuth(ctx);
+    const body = await readJsonBody(req);
+    const existing = db.prepare('SELECT * FROM account_recovery WHERE user_id = ?').get(me.id);
+
+    const updates = {};
+    if (body.question !== undefined || body.answer !== undefined) {
+      const q = sanitizeText(body.question, 120);
+      const a = normalizeSecurityAnswer(body.answer);
+      if (!q || a.length < 2) {
+        throw new HttpError(400, 'Security question and answer (at least 2 chars) are required.');
+      }
+      updates.question = q;
+      updates.answerHash = hashPassword(a);
+    }
+
+    let generatedKey = '';
+    if (body.regenerateBackupKey || !existing?.backup_key_hash) {
+      generatedKey = generateBackupRecoveryKey();
+      updates.backupKeyHash = hashPassword(normalizeRecoveryKey(generatedKey));
+    }
+
+    upsertRecoveryRow(db, me.id, updates);
+    scheduleVaultSync(db, config);
+    const updated = db.prepare('SELECT question, answer_hash, backup_key_hash, updated_at FROM account_recovery WHERE user_id = ?').get(me.id);
+
+    sendJson(res, 200, {
+      ok: true,
+      hasQuestion: Boolean(updated?.question && updated?.answer_hash),
+      question: updated?.question || '',
+      hasBackupKey: Boolean(updated?.backup_key_hash),
+      backup_recovery_key: generatedKey || undefined,
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/auth/change-password') {
+    const me = requireAuth(ctx);
+    const body = await readJsonBody(req);
+    const currentPassword = String(body.currentPassword || '');
+    const newPassword = String(body.newPassword || '');
+    if (!currentPassword || !isValidPassword(newPassword)) {
+      throw new HttpError(400, 'Current password and valid new password (6+ chars) are required.');
+    }
+    const row = toPlain(db.prepare('SELECT * FROM users WHERE id = ?').get(me.id));
+    if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+      throw new HttpError(401, 'Current password is incorrect.');
+    }
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), me.id);
+    if (sessionToken) {
+      db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(me.id, sessionToken);
+    }
+    scheduleVaultSync(db, config);
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/auth/forgot-password/lookup') {
+    const body = await readJsonBody(req);
+    const target = findUserByIdentifier(db, body.identifier);
+    if (!target) {
+      throw new HttpError(404, 'No account found with that Email or Username.');
+    }
+    const rec = db
+      .prepare('SELECT question, answer_hash, backup_key_hash FROM account_recovery WHERE user_id = ?')
+      .get(target.id);
+    sendJson(res, 200, {
+      ok: true,
+      username: target.username,
+      maskedEmail: maskEmail(target.email),
+      hasQuestion: Boolean(rec?.question && rec?.answer_hash),
+      question: rec?.question && rec?.answer_hash ? rec.question : '',
+      hasBackupKey: Boolean(rec?.backup_key_hash),
+      emailConfigured: hasEmailProvider(config),
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/auth/forgot-password') {
+    const body = await readJsonBody(req);
+    const target = findUserByIdentifier(db, body.identifier);
+    if (!target) {
+      throw new HttpError(404, 'No account found with that Email or Username.');
+    }
+
+    const now = Date.now();
+    const fiveMinAgo = now - 5 * 60 * 1000;
+    const recentCount = db
+      .prepare('SELECT COUNT(*) AS c FROM password_resets WHERE user_id = ? AND created_at >= ?')
+      .get(target.id, fiveMinAgo);
+    if (Number(recentCount?.c || 0) >= 5) {
+      throw new HttpError(429, 'Too many reset code requests. Please wait a few minutes.');
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const expiresAt = now + 15 * 60 * 1000;
+
+    db.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at = 0').run(now, target.id);
+    db.prepare(
+      `INSERT INTO password_resets (user_id, code_hash, owner_code_enc, attempts, expires_at, used_at, created_at)
+       VALUES (?, ?, ?, 0, ?, 0, ?)`
+    ).run(target.id, hashPassword(code), encryptForOwner(db, config, code), expiresAt, now);
+
+    let delivery = 'owner_panel';
+    let emailError = '';
+    if (hasEmailProvider(config) && target.email && !target.email.endsWith('.local')) {
+      try {
+        await sendPasswordResetEmail(config, {
+          to: target.email,
+          username: target.username,
+          code,
+        });
+        delivery = 'email';
+      } catch (err) {
+        emailError = err.message;
+      }
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      delivery,
+      maskedEmail: maskEmail(target.email),
+      expiresInMinutes: 15,
+      message:
+        delivery === 'email'
+          ? `6-digit reset OTP sent to ${maskEmail(target.email)}.`
+          : '6-digit reset request created! Owner can view & share your OTP code from the /owner panel.',
+      emailError: emailError || undefined,
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/auth/reset-password') {
+    const body = await readJsonBody(req);
+    const target = findUserByIdentifier(db, body.identifier);
+    if (!target) {
+      throw new HttpError(404, 'No account found with that Email or Username.');
+    }
+
+    const newPassword = String(body.newPassword || body.password || '');
+    if (!isValidPassword(newPassword)) {
+      throw new HttpError(400, 'New password must be at least 6 characters long.');
+    }
+
+    const resetMethod = String(body.method || 'otp').trim();
+    const secret = String(body.secret || body.code || body.answer || '').trim();
+    if (!secret) {
+      throw new HttpError(400, 'Verification code or recovery secret is required.');
+    }
+
+    if (resetMethod === 'question') {
+      const rec = db.prepare('SELECT answer_hash FROM account_recovery WHERE user_id = ?').get(target.id);
+      if (!rec?.answer_hash) {
+        throw new HttpError(400, 'Security question is not configured on this account.');
+      }
+      if (!verifyPassword(normalizeSecurityAnswer(secret), rec.answer_hash)) {
+        throw new HttpError(401, 'Security answer does not match.');
+      }
+    } else if (resetMethod === 'backup_key') {
+      const rec = db.prepare('SELECT backup_key_hash FROM account_recovery WHERE user_id = ?').get(target.id);
+      if (!rec?.backup_key_hash) {
+        throw new HttpError(400, 'Backup recovery key is not set on this account.');
+      }
+      if (!verifyPassword(normalizeRecoveryKey(secret), rec.backup_key_hash)) {
+        throw new HttpError(401, 'Backup recovery key is invalid.');
+      }
+    } else if (resetMethod === 'otp') {
+      const now = Date.now();
+      const resetRow = db
+        .prepare(
+          `SELECT * FROM password_resets
+           WHERE user_id = ? AND used_at = 0 AND expires_at > ?
+           ORDER BY created_at DESC LIMIT 1`
+        )
+        .get(target.id, now);
+      if (!resetRow) {
+        throw new HttpError(400, 'No active reset OTP found or code expired. Request a new code.');
+      }
+      if (Number(resetRow.attempts || 0) >= 5) {
+        throw new HttpError(429, 'Too many wrong OTP attempts. Request a new code.');
+      }
+      if (!verifyPassword(secret, resetRow.code_hash)) {
+        db.prepare('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?').run(resetRow.id);
+        throw new HttpError(401, 'Wrong 6-digit OTP code.');
+      }
+      db.prepare('UPDATE password_resets SET used_at = ? WHERE id = ?').run(now, resetRow.id);
+    } else {
+      throw new HttpError(400, 'Invalid recovery method.');
+    }
+
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), target.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+    const { token } = createSession(db, target.id, config.sessionTtlMs);
+    const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(target.id);
+    const profile = getProfileSummary(db, updatedUser, target.id);
+    scheduleVaultSync(db, config);
+
+    sendJson(
+      res,
+      200,
+      { ok: true, user: profile, badges: getBadgeCounts(db, target.id) },
       { 'Set-Cookie': buildSessionCookie(config.cookieName, token, Math.floor(config.sessionTtlMs / 1000), ctx.isSecure) }
     );
     return true;
