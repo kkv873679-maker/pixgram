@@ -30,8 +30,8 @@ const {
 } = require('./utils/security');
 const pkg = require('../package.json');
 
-const APP_VERSION = String(pkg.version || '5.0.01');
-const APK_VERSION_CODE = 8;
+const APP_VERSION = String(pkg.version || '5.0.02');
+const APK_VERSION_CODE = 9;
 
 function createApp(overrides = {}) {
   const config = getConfig(overrides);
@@ -165,10 +165,10 @@ function createApp(overrides = {}) {
         download_url: `/${apkFile}`,
         external_download_url: `https://github.com/kkv873679-maker/pixgram/releases/latest/download/${apkFile}`,
         changelog: [
-          'Full Instagram Pack: Live Camera, Draw Brush, Stickers & Story Polls',
-          'Close Friends ★ Green Ring, Pin/Archive Posts, Tagged Tab & QR Code',
-          '100M+ Global Song Search + Waveform Clip Trimmer & Audio Pages',
-          'DM Quote Reply, Unsend, Seen Receipt, Chat Themes & Group Chats',
+          'Global World Reels Feed + Categories, Search & Instant Reel Swipe',
+          'Smart Grid Navigation: Photos open Posts, Videos launch Reels Player',
+          'Pinch/Double-tap Zoom Lock + 6-Layer Security & Google Authenticator 2FA',
+          'Full Instagram Pack: Live Camera, Music Studio, Stories, Calls & PixAI',
         ],
       });
       return;
@@ -237,6 +237,7 @@ function createApp(overrides = {}) {
     }
 
     if (
+      pathOnly === '/PixGram-v5.0.02.apk' ||
       pathOnly === '/PixGram-v5.0.01.apk' ||
       pathOnly === '/PixGram-v5.apk' ||
       pathOnly === '/PixGram-v6.apk' ||
@@ -245,14 +246,17 @@ function createApp(overrides = {}) {
       recordAppDownload(
         db,
         req,
-        pathOnly === '/download-apk' ? 'PixGram-v5.0.01.apk' : pathOnly,
+        pathOnly === '/download-apk' ? 'PixGram-v5.0.02.apk' : pathOnly,
         'server'
       );
-      const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.01.apk');
+      const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.02.apk');
+      const apkPrev = path.join(config.rootDir, 'dist', 'PixGram-v5.0.01.apk');
       const apkV6 = path.join(config.rootDir, 'dist', 'PixGram-v6.apk');
       const apkV5 = path.join(config.rootDir, 'dist', 'PixGram-v5.apk');
       const localApk = fs.existsSync(apkLatest)
         ? apkLatest
+        : fs.existsSync(apkPrev)
+        ? apkPrev
         : fs.existsSync(apkV6)
         ? apkV6
         : fs.existsSync(apkV5)
@@ -265,7 +269,7 @@ function createApp(overrides = {}) {
         return;
       }
       res.writeHead(302, {
-        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.0.01.apk',
+        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.0.02.apk',
       });
       res.end();
       return;

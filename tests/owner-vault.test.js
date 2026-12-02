@@ -187,7 +187,7 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       assert.equal(r2.status, 201);
 
       // Simulate APK download clicks (without following external GitHub redirect)
-      const dl1 = await fetch(`${srvA.baseUrl}/PixGram-v5.0.01.apk`, { redirect: 'manual' });
+      const dl1 = await fetch(`${srvA.baseUrl}/PixGram-v5.0.02.apk`, { redirect: 'manual' });
       assert.ok([200, 302].includes(dl1.status));
       await dl1.body?.cancel();
 
@@ -196,7 +196,7 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       await dl2.body?.cancel();
 
       // Secondary Range chunk should NOT double-count downloads
-      const dlPartial = await fetch(`${srvA.baseUrl}/PixGram-v5.0.01.apk`, {
+      const dlPartial = await fetch(`${srvA.baseUrl}/PixGram-v5.0.02.apk`, {
         redirect: 'manual',
         headers: { Range: 'bytes=1024-2048' },
       });

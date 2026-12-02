@@ -424,7 +424,7 @@ public class MainActivity extends Activity {
     private class PixGramBridge {
         @JavascriptInterface
         public String getAppInfo() {
-            return "{\"version\":\"5.0.01\",\"versionCode\":8,\"bundledPacks\":true}";
+            return "{\"version\":\"5.0.02\",\"versionCode\":9,\"bundledPacks\":true}";
         }
 
         @JavascriptInterface

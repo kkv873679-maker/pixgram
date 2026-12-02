@@ -7,7 +7,7 @@ APP_MAIN="$SCRIPT_DIR/app/src/main"
 ANDROID_JAR="${ANDROID_JAR:-$HOME/.android-sdk/android-35/android.jar}"
 KEYSTORE="${KEYSTORE:-$HOME/.android-sdk/pixgram-owner.jks}"
 OUT_DIR="$PROJECT_ROOT/dist"
-OUT_APK="$OUT_DIR/PixGram-Owner-v5.0.01.apk"
+OUT_APK="$OUT_DIR/PixGram-Owner-v5.0.02.apk"
 
 if [ ! -f "$ANDROID_JAR" ]; then
   echo "Error: android.jar not found at $ANDROID_JAR" >&2
@@ -37,15 +37,15 @@ aapt2 link \
   --java "$GEN_JAVA" \
   --min-sdk-version 24 \
   --target-sdk-version 35 \
-  --version-code 2 \
-  --version-name "5.0.01" \
+  --version-code 3 \
+  --version-name "5.0.02" \
   "$RES_ZIP"
 
 echo "[3/4] Compiling OwnerActivity Java sources..."
 mapfile -t JAVA_FILES < <(find "$APP_MAIN/java" "$GEN_JAVA" -name '*.java')
 javac --release 17 -cp "$ANDROID_JAR" -d "$CLASSES_DIR" "${JAVA_FILES[@]}"
 
-echo "[4/4] Converting to classes.dex and signing PixGram-Owner-v5.0.01.apk..."
+echo "[4/4] Converting to classes.dex and signing PixGram-Owner-v5.0.02.apk..."
 mapfile -t CLASS_FILES < <(find "$CLASSES_DIR" -name '*.class')
 d8 --release --min-api 24 --lib "$ANDROID_JAR" --output "$DEX_DIR" "${CLASS_FILES[@]}"
 
@@ -114,5 +114,6 @@ apksigner sign \
   "$UNALIGNED_APK"
 
 apksigner verify --verbose "$OUT_APK"
-cp "$OUT_APK" "$SCRIPT_DIR/PixGram-Owner-v5.0.01.apk"
-ls -lh "$OUT_APK" "$SCRIPT_DIR/PixGram-Owner-v5.0.01.apk"
+rm -f "$SCRIPT_DIR"/PixGram-Owner-v*.apk
+cp "$OUT_APK" "$SCRIPT_DIR/PixGram-Owner-v5.0.02.apk"
+ls -lh "$OUT_APK" "$SCRIPT_DIR/PixGram-Owner-v5.0.02.apk"

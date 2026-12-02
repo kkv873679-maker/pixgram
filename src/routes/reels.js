@@ -154,7 +154,7 @@ async function fetchWikimediaReels({ query, page, category }) {
     `&prop=videoinfo&viprop=url|size|mime|dimensions|thumburl|descriptionurl&iiurlwidth=540&format=json`;
 
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'PixGram/5.0.01 (https://pixgram-f4oj.onrender.com)' },
+    headers: { 'User-Agent': 'PixGram/5.0.02 (https://pixgram-f4oj.onrender.com)' },
     signal: AbortSignal.timeout(6500),
   });
   if (!res.ok) return [];

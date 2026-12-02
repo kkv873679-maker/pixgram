@@ -8,7 +8,7 @@ ANDROID_JAR="${ANDROID_JAR:-$HOME/.android-sdk/android-35/android.jar}"
 KEYSTORE="${KEYSTORE:-$HOME/.android-sdk/pixgram-debug.jks}"
 APK_PACKS_DIR="${APK_PACKS_DIR:-$HOME/.pixgram-apk-assets}"
 OUT_DIR="$PROJECT_ROOT/dist"
-OUT_APK="$OUT_DIR/PixGram-v5.0.01.apk"
+OUT_APK="$OUT_DIR/PixGram-v5.0.02.apk"
 
 if [ ! -f "$ANDROID_JAR" ]; then
   echo "Error: android.jar not found at $ANDROID_JAR" >&2
@@ -44,8 +44,8 @@ aapt2 link \
   --java "$GEN_JAVA" \
   --min-sdk-version 24 \
   --target-sdk-version 35 \
-  --version-code 8 \
-  --version-name "5.0.01" \
+  --version-code 9 \
+  --version-name "5.0.02" \
   "$RES_ZIP"
 
 echo "[3/5] Compiling Java sources..."
