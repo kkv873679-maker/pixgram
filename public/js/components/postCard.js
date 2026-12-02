@@ -16,6 +16,7 @@ import {
   openPostMenuModal,
   openSharePostModal,
 } from './modals.js';
+import { openAudioPageModal } from './instaExtras.js';
 import {
   bindAudioFocusListener,
   claimAudioFocus,
@@ -85,8 +86,12 @@ export function createPostCard(post, { onDelete } = {}) {
       {
         type: 'button',
         className: 'post-music-meta',
-        title: 'Tap to play or mute song',
-        onClick: togglePostMusic,
+        title: 'View Audio Page',
+        onClick: (e) => {
+          e.stopPropagation();
+          if (trackAudio) trackAudio.pause();
+          openAudioPageModal(post.music);
+        },
       },
       renderMusicCover(post.music.cover, 17),
       musicEqWrap,
@@ -126,7 +131,11 @@ export function createPostCard(post, { onDelete } = {}) {
     likeBtn.innerHTML = '';
     likeBtn.appendChild(icons.heart(post.is_liked, 24));
     likeBtn.classList.toggle('liked', post.is_liked);
-    likesText.textContent = `${formatCount(post.likes_count)} ${post.likes_count === 1 ? 'like' : 'likes'}`;
+    if (post.hide_likes && !isOwner) {
+      likesText.textContent = post.likes_count > 0 ? 'Liked by others' : '0 likes';
+    } else {
+      likesText.textContent = `${formatCount(post.likes_count)} ${post.likes_count === 1 ? 'like' : 'likes'}`;
+    }
   }
 
   function syncSaveUi() {
@@ -260,26 +269,31 @@ export function createPostCard(post, { onDelete } = {}) {
         )
       : null;
 
-  const moreBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'icon-btn',
-      ariaLabel: 'Post options',
-      onClick: () =>
-        openPostMenuModal(post, {
-          onEdited: (updated) => {
-            post.caption = updated.caption;
-            post.location = updated.location;
-            syncCaptionUi();
-          },
-          onDeleted: (deletedId) => {
-            if (onDelete) onDelete(deletedId);
-          },
-        }),
-    },
-    icons.moreHorizontal(20)
-  );
+    const moreBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'icon-btn',
+        ariaLabel: 'Post options',
+        onClick: () =>
+          openPostMenuModal(post, {
+            onEdited: (updated) => {
+              post.caption = updated.caption;
+              post.location = updated.location;
+              post.comments_disabled = updated.comments_disabled;
+              post.hide_likes = updated.hide_likes;
+              post.is_pinned = updated.is_pinned;
+              syncCaptionUi();
+              syncLikesUi();
+              syncCommentsDisabledUi();
+            },
+            onDeleted: (deletedId) => {
+              if (onDelete) onDelete(deletedId);
+            },
+          }),
+      },
+      icons.moreHorizontal(20)
+    );
 
   // Media / Multi-item Carousel
   const track = h('div', { className: 'carousel-track' });
@@ -460,6 +474,45 @@ export function createPostCard(post, { onDelete } = {}) {
     );
   }
 
+  const taggedList = Array.isArray(post.tagged_users) ? post.tagged_users : [];
+  let tagsVisible = false;
+  const tagChipsPopup = taggedList.length
+    ? h(
+        'div',
+        { className: 'tagged-popup', style: { display: 'none' } },
+        ...taggedList.map((uname) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'tagged-chip',
+              onClick: (e) => {
+                e.stopPropagation();
+                openProfile(uname);
+              },
+            },
+            `@${uname}`
+          )
+        )
+      )
+    : null;
+  const tagBadgeBtn = taggedList.length
+    ? h(
+        'button',
+        {
+          type: 'button',
+          className: 'tag-badge-pill',
+          title: 'Tagged accounts',
+          onClick: (e) => {
+            e.stopPropagation();
+            tagsVisible = !tagsVisible;
+            if (tagChipsPopup) tagChipsPopup.style.display = tagsVisible ? 'flex' : 'none';
+          },
+        },
+        icons.tagUser(14)
+      )
+    : null;
+
   const mediaWrap = h(
     'div',
     { className: 'post-media-wrap' },
@@ -468,8 +521,27 @@ export function createPostCard(post, { onDelete } = {}) {
     prevArrow,
     nextArrow,
     musicMuteBtn,
+    tagBadgeBtn,
+    tagChipsPopup,
     heartBurst
   );
+
+  let viewTracked = false;
+  if ('IntersectionObserver' in window) {
+    const viewObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && !viewTracked) {
+            viewTracked = true;
+            api.post(`/api/posts/${post.id}/view`).catch(() => {});
+            viewObserver.disconnect();
+          }
+        }
+      },
+      { threshold: 0.6 }
+    );
+    viewObserver.observe(mediaWrap);
+  }
 
   if (trackAudio) {
     const unsubSound = subscribeFeedSound((enabled) => {
@@ -547,10 +619,24 @@ export function createPostCard(post, { onDelete } = {}) {
     postCommentBtn
   );
 
+  const commentsDisabledNote = h(
+    'div',
+    {
+      className: 'user-row-sub',
+      style: { padding: '8px 14px 12px', borderTop: '1px solid var(--border-subtle)', display: 'none' },
+    },
+    'Comments are turned off.'
+  );
+  function syncCommentsDisabledUi() {
+    inlineCommentForm.style.display = post.comments_disabled ? 'none' : 'flex';
+    commentsDisabledNote.style.display = post.comments_disabled ? 'block' : 'none';
+  }
+
   syncLikesUi();
   syncSaveUi();
   syncCaptionUi();
   syncCommentsUi();
+  syncCommentsDisabledUi();
 
   return h(
     'article',
@@ -576,6 +662,7 @@ export function createPostCard(post, { onDelete } = {}) {
             'div',
             { style: { display: 'flex', alignItems: 'center' } },
             renderUsernameLabel(post.author, openProfile),
+            post.is_pinned ? h('span', { className: 'pin-tag', title: 'Pinned' }, '📌') : null,
             followInlineBtn
           ),
           locationSpan,
@@ -620,6 +707,7 @@ export function createPostCard(post, { onDelete } = {}) {
       previewCommentsBox,
       h('div', { className: 'post-time' }, formatRelativeTime(post.created_at))
     ),
-    inlineCommentForm
+    inlineCommentForm,
+    commentsDisabledNote
   );
 }

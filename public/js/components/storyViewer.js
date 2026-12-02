@@ -10,6 +10,7 @@ import {
   showToast,
 } from '../utils.js';
 import { createModalShell } from './modals.js';
+import { openAudioPageModal } from './instaExtras.js';
 import { claimAudioFocus, renderEqualizerBars, renderMusicCover, setupTrackAudio } from './musicPicker.js';
 
 export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = false, onUpdate } = {}) {
@@ -167,7 +168,10 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
           'span',
           { style: { fontWeight: 400, opacity: 0.78, fontSize: '12px', marginLeft: '4px' } },
           formatRelativeTime(item.created_at)
-        )
+        ),
+        item.audience === 'close_friends'
+          ? h('span', { className: 'close-friend-badge' }, '★ Close Friends')
+          : null
       ),
       h(
         'div',
@@ -282,7 +286,14 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
         renderMusicCover(item.music.cover, 30),
         h(
           'div',
-          { style: { minWidth: 0, textAlign: 'left', flex: 1 } },
+          {
+            style: { minWidth: 0, textAlign: 'left', flex: 1 },
+            onClick: (ev) => {
+              ev.stopPropagation();
+              closeViewer();
+              openAudioPageModal(item.music);
+            },
+          },
           h('div', { className: 'story-music-text', style: { fontWeight: 700, fontSize: '12.5px' } }, item.music.title),
           h('div', { className: 'story-music-text', style: { opacity: 0.8, fontSize: '11px' } }, item.music.artist)
         ),
@@ -301,9 +312,54 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
       }
     }
 
+    let pollWidget = null;
+    if (item.sticker?.type === 'poll') {
+      const pollWrap = h('div', {
+        className: 'story-poll-sticker',
+        onClick: (e) => e.stopPropagation(),
+      });
+      const renderPoll = () => {
+        pollWrap.innerHTML = '';
+        pollWrap.appendChild(h('div', { className: 'story-poll-q' }, item.sticker.question));
+        const votes = item.sticker.votes || [0, 0];
+        const total = votes[0] + votes[1];
+        const voted = item.sticker.my_vote !== null && item.sticker.my_vote !== undefined;
+        const optsRow = h('div', { className: 'story-poll-opts' });
+        item.sticker.options.forEach((opt, optIdx) => {
+          const pct = total > 0 ? Math.round((votes[optIdx] / total) * 100) : 0;
+          optsRow.appendChild(
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `story-poll-btn${item.sticker.my_vote === optIdx ? ' selected' : ''}`,
+                onClick: async (e) => {
+                  e.stopPropagation();
+                  try {
+                    const res = await api.post(`/api/stories/${item.id}/vote`, { option_index: optIdx });
+                    item.sticker.votes = res.votes;
+                    item.sticker.my_vote = res.my_vote;
+                    renderPoll();
+                  } catch (err) {
+                    showToast(err.message, true);
+                  }
+                },
+              },
+              voted ? h('span', { className: 'story-poll-fill', style: { width: `${pct}%` } }) : null,
+              h('span', { style: { position: 'relative', zIndex: 1 } }, voted ? `${opt} (${pct}%)` : opt)
+            )
+          );
+        });
+        pollWrap.appendChild(optsRow);
+      };
+      renderPoll();
+      pollWidget = pollWrap;
+    }
+
     if (item.caption_text) {
       stage.appendChild(h('div', { className: 'story-caption-pill' }, item.caption_text));
     }
+    if (pollWidget) stage.appendChild(pollWidget);
 
     const leftZone = h('div', {
       className: 'story-tap-left',

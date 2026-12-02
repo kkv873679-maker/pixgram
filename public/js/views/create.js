@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { openCameraCaptureModal, openPhotoStudioModal } from '../components/cameraStudio.js';
 import {
   appendMusicToFormData,
   createMusicPickerField,
@@ -6,7 +7,7 @@ import {
   renderPreviewMusicSticker,
 } from '../components/musicPicker.js';
 import { icons } from '../icons.js';
-import { navigate } from '../state.js';
+import { navigate, store } from '../state.js';
 import { h, showToast } from '../utils.js';
 
 const FILTERS = [
@@ -52,7 +53,12 @@ export function renderCreateView() {
   let createType = 'post'; // 'post' | 'story'
   let items = []; // [{ file, url, isVideo, isGif, filter }]
   let activeIdx = 0;
-  let selectedMusic = null;
+  let selectedMusic = store.pendingAudio ? { ...store.pendingAudio } : null;
+  store.pendingAudio = null;
+  let storyAudience = 'all';
+  let storyPollEnabled = false;
+  let disableComments = false;
+  let hideLikes = false;
 
   const container = h('div', { className: 'page-container' });
   const card = h('div', { className: 'create-card' });
@@ -116,13 +122,56 @@ export function renderCreateView() {
     maxLength: 100,
   });
 
+  const taggedInput = h('input', {
+    type: 'text',
+    className: 'input',
+    placeholder: 'Tag people (@user1, @user2)...',
+    maxLength: 200,
+  });
+
+  const pollQuestionInput = h('input', {
+    type: 'text',
+    className: 'input',
+    placeholder: 'Ask a poll question...',
+    maxLength: 100,
+  });
+  const pollOptAInput = h('input', { type: 'text', className: 'input', placeholder: 'Option 1 (e.g. Yes)', maxLength: 40, value: 'Yes' });
+  const pollOptBInput = h('input', { type: 'text', className: 'input', placeholder: 'Option 2 (e.g. No)', maxLength: 40, value: 'No' });
+
   const musicField = createMusicPickerField({
-    value: null,
+    value: selectedMusic,
     onChange: (next) => {
       selectedMusic = next;
       if (items.length) renderInner();
     },
   });
+
+  function pushCapturedFile(f) {
+    if (!f) return;
+    if (createType === 'story') {
+      clearItems();
+      items = [
+        {
+          file: f,
+          url: URL.createObjectURL(f),
+          isVideo: f.type.startsWith('video/'),
+          isGif: f.type === 'image/gif',
+          filter: FILTERS[0],
+        },
+      ];
+      activeIdx = 0;
+    } else if (items.length < 10) {
+      items.push({
+        file: f,
+        url: URL.createObjectURL(f),
+        isVideo: f.type.startsWith('video/'),
+        isGif: f.type === 'image/gif',
+        filter: FILTERS[0],
+      });
+      activeIdx = items.length - 1;
+    }
+    renderInner();
+  }
 
   function renderInner() {
     card.innerHTML = '';
@@ -173,22 +222,37 @@ export function renderCreateView() {
     if (!items.length) {
       card.appendChild(
         h(
-          'button',
-          {
-            type: 'button',
-            className: 'dropzone',
-            style: { width: '100%' },
-            onClick: () => fileInput.click(),
-          },
-          icons.camera(42),
+          'div',
+          { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
           h(
-            'strong',
-            {},
-            createType === 'story'
-              ? 'Tap to pick a Photo or Video for Story'
-              : 'Tap to pick Photos (Carousel) or Video Reel'
+            'button',
+            {
+              type: 'button',
+              className: 'dropzone',
+              style: { width: '100%' },
+              onClick: () => fileInput.click(),
+            },
+            icons.camera(42),
+            h(
+              'strong',
+              {},
+              createType === 'story'
+                ? 'Tap to pick a Photo or Video for Story'
+                : 'Tap to pick Photos (Carousel) or Video Reel'
+            ),
+            h('span', { className: 'user-row-sub' }, 'Up to 10 photos/videos • JPG, PNG, WebP, GIF, MP4, WebM')
           ),
-          h('span', { className: 'user-row-sub' }, 'Up to 10 photos/videos • JPG, PNG, WebP, GIF, MP4, WebM')
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-secondary btn-full',
+              style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' },
+              onClick: () => openCameraCaptureModal({ onCaptured: pushCapturedFile }),
+            },
+            icons.camera(18),
+            'Open Live Camera (Photo / Reel)'
+          )
         )
       );
       return;
@@ -246,7 +310,35 @@ export function renderCreateView() {
         })
       : null;
 
-    card.appendChild(h('div', { className: 'preview-stage' }, previewMedia, previewMusicBtn, previewSticker));
+    const studioEditBtn = !active.isVideo && !active.isGif
+      ? h(
+          'button',
+          {
+            type: 'button',
+            className: 'preview-music-btn',
+            style: { right: 'auto', left: '10px' },
+            onClick: (e) => {
+              e.stopPropagation();
+              openPhotoStudioModal({
+                file: active.file,
+                onDone: (editedFile) => {
+                  URL.revokeObjectURL(active.url);
+                  active.file = editedFile;
+                  active.url = URL.createObjectURL(editedFile);
+                  active.filter = FILTERS[0];
+                  renderInner();
+                },
+              });
+            },
+          },
+          icons.brush(14),
+          'Draw / Stickers'
+        )
+      : null;
+
+    card.appendChild(
+      h('div', { className: 'preview-stage' }, previewMedia, studioEditBtn, previewMusicBtn, previewSticker)
+    );
 
     // Multi-item Carousel thumbnails + Add more button
     if (createType === 'post') {
@@ -370,6 +462,20 @@ export function renderCreateView() {
 
             if (createType === 'story') {
               fd.append('caption_text', captionInput.value.trim());
+              fd.append('audience', storyAudience);
+              if (storyPollEnabled && pollQuestionInput.value.trim()) {
+                fd.append(
+                  'sticker_json',
+                  JSON.stringify({
+                    type: 'poll',
+                    question: pollQuestionInput.value.trim(),
+                    options: [
+                      pollOptAInput.value.trim() || 'Yes',
+                      pollOptBInput.value.trim() || 'No',
+                    ],
+                  })
+                );
+              }
               await api.upload('/api/stories', 'POST', fd);
               clearItems();
               selectedMusic = null;
@@ -379,6 +485,9 @@ export function renderCreateView() {
             } else {
               fd.append('caption', captionInput.value.trim());
               fd.append('location', locationInput.value.trim());
+              fd.append('tagged_users', taggedInput.value.trim());
+              fd.append('comments_disabled', disableComments ? 'true' : 'false');
+              fd.append('hide_likes', hideLikes ? 'true' : 'false');
               await api.upload('/api/posts', 'POST', fd);
               clearItems();
               selectedMusic = null;
@@ -431,8 +540,82 @@ export function renderCreateView() {
         ),
         captionInput
       ),
+      createType === 'story'
+        ? h(
+            'div',
+            { className: 'field-group' },
+            h(
+              'div',
+              { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `pill-tab${storyAudience === 'all' ? ' active' : ''}`,
+                  onClick: () => { storyAudience = 'all'; renderInner(); },
+                },
+                'Everyone'
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `pill-tab${storyAudience === 'close_friends' ? ' active close-friend-pill' : ''}`,
+                  onClick: () => { storyAudience = 'close_friends'; renderInner(); },
+                },
+                '★ Close Friends'
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `pill-tab${storyPollEnabled ? ' active' : ''}`,
+                  onClick: () => { storyPollEnabled = !storyPollEnabled; renderInner(); },
+                },
+                '+ Poll Sticker'
+              )
+            ),
+            storyPollEnabled
+              ? h(
+                  'div',
+                  { className: 'music-selected-bar', style: { flexDirection: 'column', alignItems: 'stretch' } },
+                  pollQuestionInput,
+                  h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' } }, pollOptAInput, pollOptBInput)
+                )
+              : null
+          )
+        : null,
       createType === 'post'
-        ? h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Location'), locationInput)
+        ? h(
+            'div',
+            {},
+            h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Location'), locationInput),
+            h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Tag People'), taggedInput),
+            h(
+              'div',
+              { style: { display: 'flex', gap: '14px', flexWrap: 'wrap', marginBottom: '12px', fontSize: '13px' } },
+              h(
+                'label',
+                { style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' } },
+                h('input', {
+                  type: 'checkbox',
+                  checked: disableComments,
+                  onChange: (e) => { disableComments = e.target.checked; },
+                }),
+                'Turn off commenting'
+              ),
+              h(
+                'label',
+                { style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' } },
+                h('input', {
+                  type: 'checkbox',
+                  checked: hideLikes,
+                  onChange: (e) => { hideLikes = e.target.checked; },
+                }),
+                'Hide like count'
+              )
+            )
+          )
         : null,
       submitBtn
     );

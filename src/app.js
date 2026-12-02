@@ -78,6 +78,17 @@ function createApp(overrides = {}) {
       const cookies = parseCookies(req.headers.cookie);
       const sessionToken = cookies[config.cookieName] || null;
       const user = getSessionUser(db, sessionToken);
+      if (user) {
+        const nowTs = Date.now();
+        if (nowTs - Number(user.last_active_at || 0) > 25000) {
+          try {
+            db.prepare('UPDATE users SET last_active_at = ? WHERE id = ?').run(nowTs, user.id);
+            user.last_active_at = nowTs;
+          } catch {
+            // ignore non-critical activity update error
+          }
+        }
+      }
       const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
       const isSecure =
         config.cookieSecure === 'true' ||
@@ -108,15 +119,18 @@ function createApp(overrides = {}) {
       throw new HttpError(405, 'Method not allowed');
     }
 
-    if (pathOnly === '/PixGram-v5.apk') {
-      const apkPath = path.join(config.rootDir, 'dist', 'PixGram-v5.apk');
-      if (fs.existsSync(apkPath)) {
-        res.setHeader('Content-Disposition', 'attachment; filename="PixGram-v5.apk"');
-        serveFileWithRanges(req, res, apkPath);
+    if (pathOnly === '/PixGram-v5.apk' || pathOnly === '/PixGram-v6.apk' || pathOnly === '/download-apk') {
+      const apkV6 = path.join(config.rootDir, 'dist', 'PixGram-v6.apk');
+      const apkV5 = path.join(config.rootDir, 'dist', 'PixGram-v5.apk');
+      const localApk = fs.existsSync(apkV6) ? apkV6 : fs.existsSync(apkV5) ? apkV5 : null;
+      if (localApk) {
+        const fname = path.basename(localApk);
+        res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+        serveFileWithRanges(req, res, localApk);
         return;
       }
       res.writeHead(302, {
-        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.apk',
+        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v6.apk',
       });
       res.end();
       return;

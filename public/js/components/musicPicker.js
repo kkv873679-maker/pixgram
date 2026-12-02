@@ -11,6 +11,7 @@ const MUSIC_CATEGORIES = [
   { id: 'phonk', label: 'Gym / Phonk' },
   { id: 'english', label: 'English' },
   { id: 'devotional', label: 'Bhajan' },
+  { id: 'apk_pack', label: '🎛️ Studio Pack', apkOnly: true },
   { id: 'local', label: 'PixGram Beats' },
   { id: 'upload', label: '📁 Phone MP3' },
 ];
@@ -488,11 +489,20 @@ export function openMusicPicker({ current = null, onSelect } = {}) {
     loading = true;
     renderBrowseList();
     try {
-      const qs = new URLSearchParams();
-      if (searchQuery.trim()) qs.set('q', searchQuery.trim());
-      if (activeCategory && activeCategory !== 'upload') qs.set('cat', activeCategory);
-      const res = await api.get(`/api/music?${qs.toString()}`);
-      tracks = Array.isArray(res.tracks) ? res.tracks : [];
+      if (activeCategory === 'apk_pack' && window.PixGramNative) {
+        const res = await fetch('/apk-assets/packs.json');
+        const j = res.ok ? await res.json() : null;
+        const all = [...(j?.music || []), ...(j?.sfx || []).map((s) => ({ ...s, artist: 'PixGram SFX', genre: 'SFX', duration: 2 }))];
+        const qLower = searchQuery.trim().toLowerCase();
+        tracks = qLower ? all.filter((t) => t.title?.toLowerCase().includes(qLower) || t.name?.toLowerCase().includes(qLower)) : all;
+        tracks = tracks.map((t) => ({ ...t, title: t.title || t.name || 'Studio Sound' }));
+      } else {
+        const qs = new URLSearchParams();
+        if (searchQuery.trim()) qs.set('q', searchQuery.trim());
+        if (activeCategory && activeCategory !== 'upload') qs.set('cat', activeCategory);
+        const res = await api.get(`/api/music?${qs.toString()}`);
+        tracks = Array.isArray(res.tracks) ? res.tracks : [];
+      }
     } catch (err) {
       showToast(err.message || 'Could not load songs', true);
       tracks = [];
@@ -681,6 +691,7 @@ export function openMusicPicker({ current = null, onSelect } = {}) {
 
       const catStrip = h('div', { className: 'chip-row', style: { paddingBottom: '10px' } });
       for (const cat of MUSIC_CATEGORIES) {
+        if (cat.apkOnly && !window.PixGramNative) continue;
         catStrip.appendChild(
           h(
             'button',
@@ -892,7 +903,24 @@ export function openMusicPicker({ current = null, onSelect } = {}) {
             type: 'button',
             className: 'btn btn-primary',
             style: { flex: 1 },
-            onClick: () => {
+            onClick: async (e) => {
+              const btn = e.currentTarget;
+              if (picked.url && picked.url.startsWith('/apk-assets/')) {
+                btn.disabled = true;
+                btn.textContent = 'Preparing Studio Track...';
+                try {
+                  const res = await fetch(picked.url);
+                  const blob = await res.blob();
+                  const fname = picked.url.split('/').pop() || 'studio.wav';
+                  picked.file = new File([blob], fname, { type: 'audio/wav' });
+                  picked.url = null;
+                } catch (err) {
+                  showToast(err.message || 'Could not read studio asset', true);
+                  btn.disabled = false;
+                  btn.textContent = 'Done ✓';
+                  return;
+                }
+              }
               if (picked.file) {
                 picked.title = String(picked.title || 'Custom Song').trim() || 'Custom Song';
                 picked.artist = String(picked.artist || 'Original Sound').trim() || 'Original Sound';

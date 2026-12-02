@@ -620,5 +620,158 @@ describe('PixGram Full-Stack API v2', () => {
     });
     assert.equal(clearMusicRes.status, 200);
     assert.equal(clearMusicRes.json.post.music, null);
+
+    // Instagram Pack: Pin/Archive/Tagged/Views, Comment Reply/Like/Pin, Close Friends + Story Poll, Collections, Insights, DM Reply/Unsend/Theme/Group
+    const igPostForm = makeMultipartBody(
+      {
+        caption: 'Tagged photo with @alice_priv',
+        tagged_users: '@alice_priv',
+        music_url: '/music/golden_lofi.mp3',
+        comments_disabled: 'false',
+        hide_likes: 'true',
+      },
+      { media: { filename: 'tag.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const igPostRes = await bob.request('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${igPostForm.boundary}` },
+      body: igPostForm.body,
+    });
+    assert.equal(igPostRes.status, 201);
+    const igPostId = igPostRes.json.post.id;
+    assert.deepEqual(igPostRes.json.post.tagged_users, ['alice_priv']);
+    assert.equal(igPostRes.json.post.hide_likes, true);
+
+    const viewRes = await alice.request(`/api/posts/${igPostId}/view`, { method: 'POST' });
+    assert.equal(viewRes.status, 200);
+    assert.equal(viewRes.json.views_count, 1);
+
+    const audioPosts = await alice.request('/api/posts/audio?url=' + encodeURIComponent('/music/golden_lofi.mp3'));
+    assert.equal(audioPosts.status, 200);
+    assert.ok(audioPosts.json.posts.length >= 2);
+
+    const taggedTab = await alice.request('/api/users/alice_priv/tagged');
+    assert.equal(taggedTab.status, 200);
+    assert.ok(taggedTab.json.posts.some((p) => p.id === igPostId));
+
+    // Threaded comment reply, like & pin
+    const cParent = await alice.request(`/api/posts/${igPostId}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'First parent comment' }),
+    });
+    assert.equal(cParent.status, 201);
+    const cReply = await bob.request(`/api/posts/${igPostId}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Reply under parent', parent_id: cParent.json.comment.id }),
+    });
+    assert.equal(cReply.status, 201);
+    assert.equal(cReply.json.comment.parent_id, cParent.json.comment.id);
+
+    const cLike = await bob.request(`/api/comments/${cParent.json.comment.id}/like`, { method: 'POST' });
+    assert.equal(cLike.status, 200);
+    assert.equal(cLike.json.likes_count, 1);
+
+    const cPin = await bob.request(`/api/comments/${cParent.json.comment.id}/pin`, { method: 'POST' });
+    assert.equal(cPin.status, 200);
+    assert.equal(cPin.json.is_pinned, true);
+
+    // Pin & Archive post + Insights + Collections
+    const pinPost = await bob.request(`/api/posts/${igPostId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_pinned: true }),
+    });
+    assert.equal(pinPost.status, 200);
+    assert.equal(pinPost.json.post.is_pinned, true);
+
+    const colRes = await alice.request('/api/users/collections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Favorites' }),
+    });
+    assert.equal(colRes.status, 201);
+    await alice.request(`/api/posts/${igPostId}/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ collection_id: colRes.json.collection.id }),
+    });
+    const colSaved = await alice.request(`/api/users/alice_priv/saved?collection_id=${colRes.json.collection.id}`);
+    assert.equal(colSaved.status, 200);
+    assert.equal(colSaved.json.posts.length, 1);
+
+    const insRes = await bob.request('/api/users/insights');
+    assert.equal(insRes.status, 200);
+    assert.ok(insRes.json.insights.total_views >= 1);
+
+    // Close Friends story + Poll vote + Stories Archive
+    await bob.request('/api/users/close-friends/alice_priv', { method: 'POST' });
+    const cfPollForm = makeMultipartBody(
+      {
+        audience: 'close_friends',
+        sticker_json: JSON.stringify({ type: 'poll', question: 'Best song?', options: ['A', 'B'] }),
+      },
+      { media: { filename: 'cf.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const cfStory = await bob.request('/api/stories', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${cfPollForm.boundary}` },
+      body: cfPollForm.body,
+    });
+    assert.equal(cfStory.status, 201);
+    assert.equal(cfStory.json.story.audience, 'close_friends');
+
+    const voteRes = await alice.request(`/api/stories/${cfStory.json.story.id}/vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ option_index: 0 }),
+    });
+    assert.equal(voteRes.status, 200);
+    assert.deepEqual(voteRes.json.votes, [1, 0]);
+
+    const storyArc = await bob.request('/api/stories/archive');
+    assert.equal(storyArc.status, 200);
+    assert.ok(storyArc.json.stories.length >= 2);
+
+    // DM Quote Reply, Unsend, Theme & Group Chat
+    const msg1 = await bob.request('/api/messages/with/alice_priv', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'First msg' }),
+    });
+    const msg2 = await alice.request('/api/messages/with/bob_caller', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Quoted reply', reply_to_id: msg1.json.message.id }),
+    });
+    assert.equal(msg2.status, 201);
+    assert.equal(msg2.json.message.replied_message.id, msg1.json.message.id);
+
+    const themeRes = await bob.request('/api/messages/with/alice_priv/theme', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: 'ocean' }),
+    });
+    assert.equal(themeRes.status, 200);
+    assert.equal(themeRes.json.theme, 'ocean');
+
+    const unsendRes = await alice.request(`/api/messages/${msg2.json.message.id}`, { method: 'DELETE' });
+    assert.equal(unsendRes.status, 200);
+
+    const grpCreate = await bob.request('/api/messages/groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Friends Squad', usernames: ['alice_priv'] }),
+    });
+    assert.equal(grpCreate.status, 201);
+    const grpPost = await alice.request(`/api/messages/groups/${grpCreate.json.group.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Hello squad!' }),
+    });
+    assert.equal(grpPost.status, 201);
+    const grpList = await alice.request('/api/messages/groups');
+    assert.equal(grpList.json.groups.length, 1);
   });
 });

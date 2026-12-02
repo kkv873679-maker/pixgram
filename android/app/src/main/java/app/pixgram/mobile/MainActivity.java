@@ -24,6 +24,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -32,10 +33,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -87,6 +91,32 @@ public class MainActivity extends Activity {
         webView.addJavascriptInterface(new PixGramBridge(), "PixGramNative");
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri url = request.getUrl();
+                String path = url != null ? url.getPath() : null;
+                if (path != null && path.startsWith("/apk-assets/")) {
+                    String rel = path.substring("/apk-assets/".length());
+                    if (rel.contains("..")) return null;
+                    try {
+                        InputStream is = getAssets().open("packs/" + rel);
+                        String mime = "application/octet-stream";
+                        if (rel.endsWith(".json")) mime = "application/json";
+                        else if (rel.endsWith(".png")) mime = "image/png";
+                        else if (rel.endsWith(".wav")) mime = "audio/wav";
+                        else if (rel.endsWith(".mp3")) mime = "audio/mpeg";
+                        else if (rel.endsWith(".js")) mime = "application/javascript";
+                        else if (rel.endsWith(".css")) mime = "text/css";
+                        Map<String, String> hdrs = new HashMap<>();
+                        hdrs.put("Access-Control-Allow-Origin", "*");
+                        hdrs.put("Cache-Control", "public, max-age=31536000");
+                        return new WebResourceResponse(mime, "UTF-8", 200, "OK", hdrs, is);
+                    } catch (Exception ignored) {
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
@@ -381,6 +411,11 @@ public class MainActivity extends Activity {
     }
 
     private class PixGramBridge {
+        @JavascriptInterface
+        public String getAppInfo() {
+            return "{\"version\":\"6.0.0\",\"bundledPacks\":true}";
+        }
+
         @JavascriptInterface
         public boolean isInBackground() {
             return !isInForeground;

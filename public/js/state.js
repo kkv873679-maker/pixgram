@@ -11,6 +11,7 @@ export const store = {
   installDismissed: false,
   dmActivePeer: null,
   exploreQuery: '',
+  pendingAudio: null,
 };
 
 export function subscribe(fn) {

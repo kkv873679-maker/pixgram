@@ -13,6 +13,7 @@ const { resolveMusicFields } = require('./music');
 const {
   requireAuth,
   createNotification,
+  parseTaggedUsers,
   POST_SELECT_BASE,
   enrichPosts,
 } = require('./helpers');
@@ -27,7 +28,8 @@ async function handlePostRoutes(ctx) {
     const offset = Math.max(Number(query.get('offset') || 0), 0);
     const viewerId = user?.id || 0;
     const visibility =
-      '(u.is_private = 0 OR p.user_id = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id))';
+      `p.is_archived = 0 AND (u.is_private = 0 OR p.user_id = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id))
+       AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id = ? AND b.blocked_id = p.user_id) OR (b.user_id = p.user_id AND b.blocked_id = ?))`;
 
     let rows;
     if (q) {
@@ -36,21 +38,22 @@ async function handlePostRoutes(ctx) {
         .prepare(
           `${POST_SELECT_BASE}
            WHERE ${visibility}
-             AND (LOWER(p.caption) LIKE ? OR LOWER(p.location) LIKE ? OR LOWER(u.username) LIKE ?)
+             AND (LOWER(p.caption) LIKE ? OR LOWER(p.location) LIKE ? OR LOWER(u.username) LIKE ? OR LOWER(p.music_title) LIKE ?)
            ORDER BY p.created_at DESC
            LIMIT ? OFFSET ?`
         )
-        .all(viewerId, viewerId, pattern, pattern, pattern, limit, offset);
+        .all(viewerId, viewerId, viewerId, viewerId, pattern, pattern, pattern, pattern, limit, offset);
     } else if (mode === 'following' && viewerId) {
       rows = db
         .prepare(
           `${POST_SELECT_BASE}
-           WHERE p.user_id = ?
-              OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id)
+           WHERE p.is_archived = 0
+             AND (p.user_id = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id))
+             AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id = ? AND b.blocked_id = p.user_id) OR (b.user_id = p.user_id AND b.blocked_id = ?))
            ORDER BY p.created_at DESC
            LIMIT ? OFFSET ?`
         )
-        .all(viewerId, viewerId, limit, offset);
+        .all(viewerId, viewerId, viewerId, viewerId, limit, offset);
     } else if (mode === 'reels') {
       rows = db
         .prepare(
@@ -59,7 +62,7 @@ async function handlePostRoutes(ctx) {
            ORDER BY p.created_at DESC
            LIMIT ? OFFSET ?`
         )
-        .all(viewerId, viewerId, limit, offset);
+        .all(viewerId, viewerId, viewerId, viewerId, limit, offset);
     } else {
       rows = db
         .prepare(
@@ -68,9 +71,38 @@ async function handlePostRoutes(ctx) {
            ORDER BY p.created_at DESC
            LIMIT ? OFFSET ?`
         )
-        .all(viewerId, viewerId, limit, offset);
+        .all(viewerId, viewerId, viewerId, viewerId, limit, offset);
     }
 
+    sendJson(res, 200, { posts: enrichPosts(db, rows, viewerId) });
+    return true;
+  }
+
+  if (method === 'GET' && pathOnly === '/api/posts/archive') {
+    const me = requireAuth(ctx);
+    const rows = db
+      .prepare(`${POST_SELECT_BASE} WHERE p.user_id = ? AND p.is_archived = 1 ORDER BY p.created_at DESC`)
+      .all(me.id);
+    sendJson(res, 200, { posts: enrichPosts(db, rows, me.id) });
+    return true;
+  }
+
+  if (method === 'GET' && pathOnly === '/api/posts/audio') {
+    const musicUrl = String(query.get('url') || '').trim();
+    const musicTitle = String(query.get('title') || '').trim().toLowerCase();
+    const viewerId = user?.id || 0;
+    if (!musicUrl && !musicTitle) {
+      throw new HttpError(400, 'Audio url or title is required');
+    }
+    const visibility =
+      `p.is_archived = 0 AND (u.is_private = 0 OR p.user_id = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id))`;
+    const rows = musicUrl
+      ? db
+          .prepare(`${POST_SELECT_BASE} WHERE p.music_url = ? AND ${visibility} ORDER BY p.created_at DESC LIMIT 60`)
+          .all(musicUrl, viewerId, viewerId)
+      : db
+          .prepare(`${POST_SELECT_BASE} WHERE LOWER(p.music_title) = ? AND ${visibility} ORDER BY p.created_at DESC LIMIT 60`)
+          .all(musicTitle, viewerId, viewerId);
     sendJson(res, 200, { posts: enrichPosts(db, rows, viewerId) });
     return true;
   }
@@ -100,6 +132,9 @@ async function handlePostRoutes(ctx) {
 
     const caption = sanitizeText(fields.caption, 2200);
     const location = sanitizeText(fields.location, 100);
+    const taggedUsers = parseTaggedUsers(fields.tagged_users);
+    const commentsDisabled = fields.comments_disabled === 'true' || fields.comments_disabled === '1' ? 1 : 0;
+    const hideLikes = fields.hide_likes === 'true' || fields.hide_likes === '1' ? 1 : 0;
     const music = resolveMusicFields(fields, files, config);
 
     fs.mkdirSync(config.uploadDir, { recursive: true });
@@ -116,8 +151,8 @@ async function handlePostRoutes(ctx) {
     const now = Date.now();
     const info = db
       .prepare(
-        `INSERT INTO posts (user_id, media_url, media_type, caption, location, music_title, music_artist, music_url, music_cover, music_start, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO posts (user_id, media_url, media_type, caption, location, music_title, music_artist, music_url, music_cover, music_start, comments_disabled, hide_likes, tagged_users, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         me.id,
@@ -130,6 +165,9 @@ async function handlePostRoutes(ctx) {
         music.musicUrl,
         music.musicCover,
         music.musicStart,
+        commentsDisabled,
+        hideLikes,
+        JSON.stringify(taggedUsers),
         now
       );
 
@@ -146,6 +184,54 @@ async function handlePostRoutes(ctx) {
 
     sendJson(res, 201, { post });
     return true;
+  }
+
+  // Comment like/pin: POST/DELETE /api/comments/:commentId/(like|pin)
+  const commentActionMatch = pathOnly.match(/^\/api\/comments\/(\d+)\/(like|pin)$/);
+  if (commentActionMatch) {
+    const me = requireAuth(ctx);
+    const commentId = Number(commentActionMatch[1]);
+    const action = commentActionMatch[2];
+    const commentRow = toPlain(
+      db
+        .prepare(
+          `SELECT c.id, c.user_id, c.post_id, p.user_id AS post_owner_id
+           FROM comments c
+           JOIN posts p ON p.id = c.post_id
+           WHERE c.id = ?`
+        )
+        .get(commentId)
+    );
+    if (!commentRow) throw new HttpError(404, 'Comment not found');
+
+    if (action === 'like' && (method === 'POST' || method === 'DELETE')) {
+      if (method === 'POST') {
+        db.prepare('INSERT OR IGNORE INTO comment_likes (user_id, comment_id, created_at) VALUES (?, ?, ?)').run(
+          me.id,
+          commentId,
+          Date.now()
+        );
+      } else {
+        db.prepare('DELETE FROM comment_likes WHERE user_id = ? AND comment_id = ?').run(me.id, commentId);
+      }
+      const cnt = db.prepare('SELECT COUNT(*) AS count FROM comment_likes WHERE comment_id = ?').get(commentId);
+      sendJson(res, 200, { is_liked: method === 'POST', likes_count: Number(cnt?.count || 0) });
+      return true;
+    }
+
+    if (action === 'pin' && (method === 'POST' || method === 'DELETE')) {
+      if (commentRow.post_owner_id !== me.id) {
+        throw new HttpError(403, 'Only post owner can pin comments');
+      }
+      if (method === 'POST') {
+        db.prepare('UPDATE comments SET is_pinned = 0 WHERE post_id = ?').run(commentRow.post_id);
+        db.prepare('UPDATE comments SET is_pinned = 1 WHERE id = ?').run(commentId);
+      } else {
+        db.prepare('UPDATE comments SET is_pinned = 0 WHERE id = ?').run(commentId);
+      }
+      sendJson(res, 200, { is_pinned: method === 'POST' });
+      return true;
+    }
   }
 
   // Delete comment: DELETE /api/comments/:commentId
@@ -180,7 +266,7 @@ async function handlePostRoutes(ctx) {
   }
 
   // Match /api/posts/:id[/action]
-  const match = pathOnly.match(/^\/api\/posts\/(\d+)(?:\/(like|save|comments))?$/);
+  const match = pathOnly.match(/^\/api\/posts\/(\d+)(?:\/(like|save|comments|view))?$/);
   if (!match) return false;
 
   const postId = Number(match[1]);
@@ -217,6 +303,23 @@ async function handlePostRoutes(ctx) {
     const body = await readJsonBody(req);
     const caption = body.caption !== undefined ? sanitizeText(body.caption, 2200) : postRow.caption;
     const location = body.location !== undefined ? sanitizeText(body.location, 100) : postRow.location;
+    const isPinned = body.is_pinned !== undefined ? (body.is_pinned ? 1 : 0) : Number(postRow.is_pinned || 0);
+    const isArchived = body.is_archived !== undefined ? (body.is_archived ? 1 : 0) : Number(postRow.is_archived || 0);
+    const commentsDisabled =
+      body.comments_disabled !== undefined ? (body.comments_disabled ? 1 : 0) : Number(postRow.comments_disabled || 0);
+    const hideLikes = body.hide_likes !== undefined ? (body.hide_likes ? 1 : 0) : Number(postRow.hide_likes || 0);
+    const taggedUsersJson =
+      body.tagged_users !== undefined ? JSON.stringify(parseTaggedUsers(body.tagged_users)) : postRow.tagged_users || '[]';
+
+    if (isPinned === 1 && !postRow.is_pinned) {
+      const pinned = db
+        .prepare('SELECT id FROM posts WHERE user_id = ? AND is_pinned = 1 ORDER BY created_at ASC')
+        .all(me.id);
+      if (pinned.length >= 3) {
+        db.prepare('UPDATE posts SET is_pinned = 0 WHERE id = ?').run(pinned[0].id);
+      }
+    }
+
     let { music_title: musicTitle, music_artist: musicArtist, music_url: musicUrl, music_cover: musicCover, music_start: musicStart } = postRow;
     if (body.music !== undefined) {
       const prevUrl = postRow.music_url;
@@ -249,8 +352,25 @@ async function handlePostRoutes(ctx) {
       }
     }
     db.prepare(
-      'UPDATE posts SET caption = ?, location = ?, music_title = ?, music_artist = ?, music_url = ?, music_cover = ?, music_start = ? WHERE id = ?'
-    ).run(caption, location, musicTitle, musicArtist, musicUrl, musicCover, musicStart, postId);
+      `UPDATE posts
+       SET caption = ?, location = ?, music_title = ?, music_artist = ?, music_url = ?, music_cover = ?, music_start = ?,
+           is_pinned = ?, is_archived = ?, comments_disabled = ?, hide_likes = ?, tagged_users = ?
+       WHERE id = ?`
+    ).run(
+      caption,
+      location,
+      musicTitle,
+      musicArtist,
+      musicUrl,
+      musicCover,
+      musicStart,
+      isPinned,
+      isArchived,
+      commentsDisabled,
+      hideLikes,
+      taggedUsersJson,
+      postId
+    );
     const updatedRow = db.prepare(`${POST_SELECT_BASE} WHERE p.id = ?`).get(postId);
     const [post] = enrichPosts(db, [updatedRow], me.id);
     sendJson(res, 200, { post });
@@ -307,14 +427,32 @@ async function handlePostRoutes(ctx) {
     return true;
   }
 
+  if (subRoute === 'view' && method === 'POST') {
+    db.prepare('UPDATE posts SET views_count = views_count + 1 WHERE id = ?').run(postId);
+    const vRow = db.prepare('SELECT views_count FROM posts WHERE id = ?').get(postId);
+    sendJson(res, 200, { views_count: Number(vRow?.views_count || 0) });
+    return true;
+  }
+
   if (subRoute === 'save' && (method === 'POST' || method === 'DELETE')) {
     const me = requireAuth(ctx);
     if (method === 'POST') {
-      db.prepare('INSERT OR IGNORE INTO saves (user_id, post_id, created_at) VALUES (?, ?, ?)').run(
-        me.id,
-        postId,
-        Date.now()
-      );
+      let collectionId = null;
+      try {
+        const body = await readJsonBody(req);
+        if (body && body.collection_id) {
+          const ownCol = db
+            .prepare('SELECT id FROM saved_collections WHERE id = ? AND user_id = ?')
+            .get(Number(body.collection_id), me.id);
+          if (ownCol) collectionId = ownCol.id;
+        }
+      } catch {
+        // empty JSON body allowed
+      }
+      db.prepare(
+        `INSERT INTO saves (user_id, post_id, collection_id, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(user_id, post_id) DO UPDATE SET collection_id = COALESCE(excluded.collection_id, saves.collection_id)`
+      ).run(me.id, postId, collectionId, Date.now());
     } else {
       db.prepare('DELETE FROM saves WHERE user_id = ? AND post_id = ?').run(me.id, postId);
     }
@@ -323,17 +461,36 @@ async function handlePostRoutes(ctx) {
   }
 
   if (subRoute === 'comments' && method === 'GET') {
-    const comments = toPlainAll(
+    const viewerId = user?.id || 0;
+    const rows = toPlainAll(
       db
         .prepare(
-          `SELECT c.id, c.post_id, c.user_id, c.text, c.created_at, u.username, u.full_name, u.avatar_url, u.is_verified
+          `SELECT c.id, c.post_id, c.user_id, c.parent_id, c.is_pinned, c.text, c.created_at,
+                  u.username, u.full_name, u.avatar_url, u.is_verified,
+                  (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id) AS likes_count
            FROM comments c
            JOIN users u ON u.id = c.user_id
            WHERE c.post_id = ?
-           ORDER BY c.created_at ASC`
+           ORDER BY c.is_pinned DESC, c.created_at ASC`
         )
         .all(postId)
-    ).map((c) => ({ ...c, is_verified: Boolean(c.is_verified) }));
+    );
+    const likedSet = new Set();
+    if (viewerId && rows.length > 0) {
+      const ids = rows.map((r) => r.id);
+      const ph = ids.map(() => '?').join(',');
+      const clRows = db
+        .prepare(`SELECT comment_id FROM comment_likes WHERE user_id = ? AND comment_id IN (${ph})`)
+        .all(viewerId, ...ids);
+      for (const r of clRows) likedSet.add(r.comment_id);
+    }
+    const comments = rows.map((c) => ({
+      ...c,
+      is_verified: Boolean(c.is_verified),
+      is_pinned: Boolean(c.is_pinned),
+      likes_count: Number(c.likes_count || 0),
+      is_liked: likedSet.has(c.id),
+    }));
 
     sendJson(res, 200, { comments });
     return true;
@@ -341,16 +498,26 @@ async function handlePostRoutes(ctx) {
 
   if (subRoute === 'comments' && method === 'POST') {
     const me = requireAuth(ctx);
+    if (postRow.comments_disabled) {
+      throw new HttpError(403, 'Comments are turned off for this post');
+    }
     const body = await readJsonBody(req);
     const text = sanitizeText(body.text, 500);
     if (!text) {
       throw new HttpError(400, 'Comment cannot be empty');
     }
+    let parentId = null;
+    if (body.parent_id) {
+      const parentRow = db
+        .prepare('SELECT id, user_id FROM comments WHERE id = ? AND post_id = ?')
+        .get(Number(body.parent_id), postId);
+      if (parentRow) parentId = parentRow.id;
+    }
 
     const now = Date.now();
     const info = db
-      .prepare('INSERT INTO comments (post_id, user_id, text, created_at) VALUES (?, ?, ?, ?)')
-      .run(postId, me.id, text, now);
+      .prepare('INSERT INTO comments (post_id, user_id, parent_id, is_pinned, text, created_at) VALUES (?, ?, ?, 0, ?, ?)')
+      .run(postId, me.id, parentId, text, now);
 
     createNotification(db, {
       recipientId: postRow.user_id,
@@ -363,7 +530,8 @@ async function handlePostRoutes(ctx) {
     const created = toPlain(
       db
         .prepare(
-          `SELECT c.id, c.post_id, c.user_id, c.text, c.created_at, u.username, u.full_name, u.avatar_url, u.is_verified
+          `SELECT c.id, c.post_id, c.user_id, c.parent_id, c.is_pinned, c.text, c.created_at,
+                  u.username, u.full_name, u.avatar_url, u.is_verified
            FROM comments c
            JOIN users u ON u.id = c.user_id
            WHERE c.id = ?`
@@ -375,7 +543,13 @@ async function handlePostRoutes(ctx) {
       .get(postId);
 
     sendJson(res, 201, {
-      comment: { ...created, is_verified: Boolean(created.is_verified) },
+      comment: {
+        ...created,
+        is_verified: Boolean(created.is_verified),
+        is_pinned: false,
+        likes_count: 0,
+        is_liked: false,
+      },
       comments_count: Number(countRow?.count || 0),
     });
     return true;

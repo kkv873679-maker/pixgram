@@ -295,6 +295,48 @@ export function renderFeedView() {
     }
   }
 
+  const ptrIndicator = h('div', { className: 'ptr-indicator' }, '↓ Pull down to refresh');
+  feedCol.prepend(ptrIndicator);
+
+  let pullStartY = 0;
+  let pulling = false;
+  root.addEventListener(
+    'touchstart',
+    (e) => {
+      if (window.scrollY <= 2 && e.touches?.[0]) {
+        pullStartY = e.touches[0].clientY;
+        pulling = true;
+      }
+    },
+    { passive: true }
+  );
+  root.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!pulling || !e.touches?.[0]) return;
+      const diff = e.touches[0].clientY - pullStartY;
+      if (diff > 28 && window.scrollY <= 2) {
+        ptrIndicator.classList.add('visible');
+        ptrIndicator.textContent = diff > 85 ? '↻ Release to refresh' : '↓ Pull down to refresh';
+      } else {
+        ptrIndicator.classList.remove('visible');
+      }
+    },
+    { passive: true }
+  );
+  root.addEventListener('touchend', () => {
+    if (!pulling) return;
+    pulling = false;
+    if (ptrIndicator.classList.contains('visible') && ptrIndicator.textContent.includes('Release')) {
+      ptrIndicator.textContent = 'Refreshing...';
+      Promise.all([storiesTray.reload(), loadSuggested(), loadFeed()]).finally(() => {
+        ptrIndicator.classList.remove('visible');
+      });
+    } else {
+      ptrIndicator.classList.remove('visible');
+    }
+  });
+
   renderTabs();
   renderInstallBanner();
   loadSuggested();

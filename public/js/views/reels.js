@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { openAudioPageModal } from '../components/instaExtras.js';
 import { openCommentsModal, openSharePostModal } from '../components/modals.js';
 import {
   claimAudioFocus,
@@ -58,6 +59,10 @@ export function renderReelsView() {
                   const entryItem = reelItems.find((r) => r.videoEl === vid);
                   const trackAudio = entryItem?.trackAudio || null;
                   if (entry.isIntersecting) {
+                    if (!entryItem.viewed) {
+                      entryItem.viewed = true;
+                      api.post(`/api/posts/${entryItem.postId}/view`).catch(() => {});
+                    }
                     vid.muted = trackAudio ? true : isMuted;
                     vid.play().catch(() => {});
                     if (trackAudio) {
@@ -88,7 +93,7 @@ export function renderReelsView() {
           playsInline: true,
           preload: 'metadata',
         });
-        const reelEntry = { videoEl, trackAudio, visible: false };
+        const reelEntry = { videoEl, trackAudio, visible: false, postId: post.id, viewed: false };
         reelItems.push(reelEntry);
 
         const progressFill = h('div', { className: 'reel-progress-fill' });
@@ -266,6 +271,25 @@ export function renderReelsView() {
               )
             : null;
 
+        const speeds = [1, 1.5, 2, 0.5];
+        let speedIdx = 0;
+        const speedBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'reel-rail-btn',
+            title: 'Playback speed',
+            onClick: () => {
+              speedIdx = (speedIdx + 1) % speeds.length;
+              const spd = speeds[speedIdx];
+              videoEl.playbackRate = spd;
+              if (trackAudio) trackAudio.playbackRate = spd;
+              speedBtn.textContent = `${spd}x`;
+            },
+          },
+          '1x'
+        );
+
         const slide = h(
           'section',
           { className: 'reel-slide' },
@@ -294,8 +318,17 @@ export function renderReelsView() {
             ),
             post.caption ? h('div', { style: { fontSize: '14px' } }, post.caption) : null,
             h(
-              'div',
-              { className: 'reel-audio-pill' },
+              'button',
+              {
+                type: 'button',
+                className: 'reel-audio-pill',
+                onClick: () => {
+                  if (!post.music?.url) return;
+                  videoEl.pause();
+                  if (trackAudio) trackAudio.pause();
+                  openAudioPageModal(post.music);
+                },
+              },
               post.music?.url ? renderMusicCover(post.music.cover, 20) : icons.music(13),
               renderEqualizerBars(!isMuted),
               h(
@@ -323,6 +356,7 @@ export function renderReelsView() {
               h('span', {}, 'Share')
             ),
             saveBtn,
+            speedBtn,
             muteBtn
           ),
           progressBar

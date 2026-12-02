@@ -174,6 +174,133 @@ async function handleUserRoutes(ctx) {
     return true;
   }
 
+  if (method === 'GET' && pathOnly === '/api/users/close-friends') {
+    const me = requireAuth(ctx);
+    const rows = db
+      .prepare(
+        `SELECT u.id, u.username, u.full_name, u.avatar_url, u.is_verified
+         FROM close_friends cf
+         JOIN users u ON u.id = cf.friend_id
+         WHERE cf.user_id = ?
+         ORDER BY cf.created_at DESC`
+      )
+      .all(me.id);
+    sendJson(res, 200, { users: mapFollowUserList(db, rows, me.id) });
+    return true;
+  }
+
+  const cfMatch = pathOnly.match(/^\/api\/users\/close-friends\/([^/]+)$/);
+  if (cfMatch && (method === 'POST' || method === 'DELETE')) {
+    const me = requireAuth(ctx);
+    const targetUsername = decodeURIComponent(cfMatch[1]);
+    const target = toPlain(db.prepare('SELECT id FROM users WHERE username = ?').get(targetUsername));
+    if (!target) throw new HttpError(404, 'User not found');
+    if (target.id === me.id) throw new HttpError(400, 'Cannot add yourself');
+    if (method === 'POST') {
+      db.prepare('INSERT OR IGNORE INTO close_friends (user_id, friend_id, created_at) VALUES (?, ?, ?)').run(
+        me.id,
+        target.id,
+        Date.now()
+      );
+    } else {
+      db.prepare('DELETE FROM close_friends WHERE user_id = ? AND friend_id = ?').run(me.id, target.id);
+    }
+    sendJson(res, 200, { is_close_friend: method === 'POST' });
+    return true;
+  }
+
+  if (method === 'GET' && pathOnly === '/api/users/blocked') {
+    const me = requireAuth(ctx);
+    const rows = db
+      .prepare(
+        `SELECT u.id, u.username, u.full_name, u.avatar_url, u.is_verified
+         FROM blocked_users b
+         JOIN users u ON u.id = b.blocked_id
+         WHERE b.user_id = ?
+         ORDER BY b.created_at DESC`
+      )
+      .all(me.id);
+    sendJson(res, 200, { users: mapFollowUserList(db, rows, me.id) });
+    return true;
+  }
+
+  if (method === 'GET' && pathOnly === '/api/users/insights') {
+    const me = requireAuth(ctx);
+    const summary = db
+      .prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM posts WHERE user_id = ? AND is_archived = 0) AS posts_count,
+           (SELECT COUNT(*) FROM posts WHERE user_id = ? AND is_archived = 0 AND media_type = 'video') AS reels_count,
+           (SELECT COALESCE(SUM(views_count), 0) FROM posts WHERE user_id = ?) AS total_views,
+           (SELECT COUNT(*) FROM likes l JOIN posts p ON p.id = l.post_id WHERE p.user_id = ?) AS total_likes,
+           (SELECT COUNT(*) FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.user_id = ?) AS total_comments,
+           (SELECT COUNT(*) FROM follows WHERE following_id = ?) AS followers_count`
+      )
+      .get(me.id, me.id, me.id, me.id, me.id, me.id);
+    const topRows = db
+      .prepare(
+        `${POST_SELECT_BASE}
+         WHERE p.user_id = ? AND p.is_archived = 0
+         ORDER BY (p.views_count + likes_count * 3 + comments_count * 4) DESC, p.created_at DESC
+         LIMIT 6`
+      )
+      .all(me.id);
+    sendJson(res, 200, {
+      insights: {
+        posts_count: Number(summary?.posts_count || 0),
+        reels_count: Number(summary?.reels_count || 0),
+        total_views: Number(summary?.total_views || 0),
+        total_likes: Number(summary?.total_likes || 0),
+        total_comments: Number(summary?.total_comments || 0),
+        followers_count: Number(summary?.followers_count || 0),
+      },
+      top_posts: enrichPosts(db, topRows, me.id),
+    });
+    return true;
+  }
+
+  if (pathOnly === '/api/users/collections') {
+    const me = requireAuth(ctx);
+    if (method === 'GET') {
+      const cols = toPlainAll(
+        db
+          .prepare(
+            `SELECT c.id, c.name, c.created_at, COUNT(s.post_id) AS items_count
+             FROM saved_collections c
+             LEFT JOIN saves s ON s.collection_id = c.id AND s.user_id = ?
+             WHERE c.user_id = ?
+             GROUP BY c.id
+             ORDER BY c.created_at DESC`
+          )
+          .all(me.id, me.id)
+      );
+      sendJson(res, 200, { collections: cols });
+      return true;
+    }
+    if (method === 'POST') {
+      const body = await readJsonBody(req);
+      const name = sanitizeText(body.name, 40);
+      if (!name) throw new HttpError(400, 'Collection name required');
+      const info = db
+        .prepare('INSERT INTO saved_collections (user_id, name, created_at) VALUES (?, ?, ?)')
+        .run(me.id, name, Date.now());
+      const col = toPlain(
+        db.prepare('SELECT * FROM saved_collections WHERE id = ?').get(Number(info.lastInsertRowid))
+      );
+      sendJson(res, 201, { collection: { ...col, items_count: 0 } });
+      return true;
+    }
+  }
+
+  const colDelMatch = pathOnly.match(/^\/api\/users\/collections\/(\d+)$/);
+  if (colDelMatch && method === 'DELETE') {
+    const me = requireAuth(ctx);
+    const colId = Number(colDelMatch[1]);
+    db.prepare('DELETE FROM saved_collections WHERE id = ? AND user_id = ?').run(colId, me.id);
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
   // Follow requests: POST /api/users/follow-requests/:username/accept or DELETE /api/users/follow-requests/:username
   const reqMatch = pathOnly.match(/^\/api\/users\/follow-requests\/([^/]+)(?:\/(accept))?$/);
   if (reqMatch) {
@@ -214,7 +341,7 @@ async function handleUserRoutes(ctx) {
   }
 
   // Match /api/users/:username[/action]
-  const match = pathOnly.match(/^\/api\/users\/([^/]+)(?:\/(posts|saved|followers|following|follow))?$/);
+  const match = pathOnly.match(/^\/api\/users\/([^/]+)(?:\/(posts|tagged|saved|followers|following|follow|block))?$/);
   if (!match) return false;
 
   const targetUsername = decodeURIComponent(match[1]);
@@ -226,14 +353,36 @@ async function handleUserRoutes(ctx) {
     throw new HttpError(404, 'User not found');
   }
 
+  if (subRoute === 'block' && (method === 'POST' || method === 'DELETE')) {
+    const me = requireAuth(ctx);
+    if (me.id === targetUser.id) throw new HttpError(400, 'Cannot block yourself');
+    if (method === 'POST') {
+      db.prepare('INSERT OR IGNORE INTO blocked_users (user_id, blocked_id, created_at) VALUES (?, ?, ?)').run(
+        me.id,
+        targetUser.id,
+        Date.now()
+      );
+      db.prepare(
+        'DELETE FROM follows WHERE (follower_id = ? AND following_id = ?) OR (follower_id = ? AND following_id = ?)'
+      ).run(me.id, targetUser.id, targetUser.id, me.id);
+      db.prepare(
+        'DELETE FROM follow_requests WHERE (requester_id = ? AND target_id = ?) OR (requester_id = ? AND target_id = ?)'
+      ).run(me.id, targetUser.id, targetUser.id, me.id);
+    } else {
+      db.prepare('DELETE FROM blocked_users WHERE user_id = ? AND blocked_id = ?').run(me.id, targetUser.id);
+    }
+    sendJson(res, 200, { is_blocked: method === 'POST' });
+    return true;
+  }
+
   if (!subRoute && method === 'GET') {
     const profile = getProfileSummary(db, targetUser, user?.id || 0);
-    if (!profile.can_view_posts) {
+    if (!profile.can_view_posts || profile.is_blocked) {
       sendJson(res, 200, { user: profile, posts: [] });
       return true;
     }
     const postRows = db
-      .prepare(`${POST_SELECT_BASE} WHERE p.user_id = ? ORDER BY p.created_at DESC`)
+      .prepare(`${POST_SELECT_BASE} WHERE p.user_id = ? AND p.is_archived = 0 ORDER BY p.is_pinned DESC, p.created_at DESC`)
       .all(targetUser.id);
     const posts = enrichPosts(db, postRows, user?.id || 0);
     sendJson(res, 200, { user: profile, posts });
@@ -242,7 +391,7 @@ async function handleUserRoutes(ctx) {
 
   if (subRoute === 'posts' && method === 'GET') {
     const profile = getProfileSummary(db, targetUser, user?.id || 0);
-    if (!profile.can_view_posts) {
+    if (!profile.can_view_posts || profile.is_blocked) {
       sendJson(res, 200, { posts: [] });
       return true;
     }
@@ -250,14 +399,30 @@ async function handleUserRoutes(ctx) {
     let postRows;
     if (mediaType === 'video') {
       postRows = db
-        .prepare(`${POST_SELECT_BASE} WHERE p.user_id = ? AND p.media_type = 'video' ORDER BY p.created_at DESC`)
+        .prepare(`${POST_SELECT_BASE} WHERE p.user_id = ? AND p.is_archived = 0 AND p.media_type = 'video' ORDER BY p.is_pinned DESC, p.created_at DESC`)
         .all(targetUser.id);
     } else {
       postRows = db
-        .prepare(`${POST_SELECT_BASE} WHERE p.user_id = ? ORDER BY p.created_at DESC`)
+        .prepare(`${POST_SELECT_BASE} WHERE p.user_id = ? AND p.is_archived = 0 ORDER BY p.is_pinned DESC, p.created_at DESC`)
         .all(targetUser.id);
     }
     sendJson(res, 200, { posts: enrichPosts(db, postRows, user?.id || 0) });
+    return true;
+  }
+
+  if (subRoute === 'tagged' && method === 'GET') {
+    const viewerId = user?.id || 0;
+    const tagPattern = `%"${targetUser.username.toLowerCase()}"%`;
+    const postRows = db
+      .prepare(
+        `${POST_SELECT_BASE}
+         WHERE p.is_archived = 0
+           AND LOWER(p.tagged_users) LIKE ?
+           AND (u.is_private = 0 OR p.user_id = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id))
+         ORDER BY p.created_at DESC`
+      )
+      .all(tagPattern, viewerId, viewerId);
+    sendJson(res, 200, { posts: enrichPosts(db, postRows, viewerId) });
     return true;
   }
 
@@ -266,14 +431,24 @@ async function handleUserRoutes(ctx) {
     if (me.id !== targetUser.id) {
       throw new HttpError(403, 'You can only view your own saved posts');
     }
-    const postRows = db
-      .prepare(
-        `${POST_SELECT_BASE}
-         JOIN saves s ON s.post_id = p.id
-         WHERE s.user_id = ?
-         ORDER BY s.created_at DESC`
-      )
-      .all(me.id);
+    const colId = query.get('collection_id');
+    const postRows = colId
+      ? db
+          .prepare(
+            `${POST_SELECT_BASE}
+             JOIN saves s ON s.post_id = p.id
+             WHERE s.user_id = ? AND s.collection_id = ? AND p.is_archived = 0
+             ORDER BY s.created_at DESC`
+          )
+          .all(me.id, Number(colId))
+      : db
+          .prepare(
+            `${POST_SELECT_BASE}
+             JOIN saves s ON s.post_id = p.id
+             WHERE s.user_id = ? AND p.is_archived = 0
+             ORDER BY s.created_at DESC`
+          )
+          .all(me.id);
     sendJson(res, 200, { posts: enrichPosts(db, postRows, me.id) });
     return true;
   }

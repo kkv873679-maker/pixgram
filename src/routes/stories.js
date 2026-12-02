@@ -12,8 +12,79 @@ const { sanitizeText, validateMediaFile } = require('../utils/validate');
 const { requireAuth } = require('./helpers');
 const { resolveMusicFields } = require('./music');
 
+function parseStorySticker(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') return null;
+    if (obj.type === 'poll' && obj.question) {
+      const q = sanitizeText(obj.question, 100);
+      const opts = Array.isArray(obj.options)
+        ? obj.options.slice(0, 2).map((o) => sanitizeText(o, 40)).filter(Boolean)
+        : [];
+      if (q && opts.length === 2) {
+        return { type: 'poll', question: q, options: opts };
+      }
+    }
+    if (obj.type === 'tag' && obj.label) {
+      return { type: 'tag', label: sanitizeText(obj.label, 60) };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function mapStoryRow(r, pollStats = null) {
+  const sticker = parseStorySticker(r.sticker_json);
+  if (sticker && sticker.type === 'poll') {
+    sticker.votes = pollStats?.votes || [0, 0];
+    sticker.my_vote = pollStats?.myVote ?? null;
+  }
+  return {
+    id: r.id,
+    user_id: r.user_id,
+    media_url: r.media_url,
+    media_type: r.media_type,
+    caption_text: r.caption_text,
+    audience: r.audience === 'close_friends' ? 'close_friends' : 'all',
+    sticker,
+    music: r.music_url
+      ? {
+          title: r.music_title,
+          artist: r.music_artist,
+          url: r.music_url,
+          cover: r.music_cover || '',
+          start: Number(r.music_start || 0),
+        }
+      : null,
+    created_at: r.created_at,
+    expires_at: r.expires_at,
+    is_viewed: Boolean(r.is_viewed),
+    views_count: Number(r.views_count || 0),
+  };
+}
+
 async function handleStoryRoutes(ctx) {
   const { req, res, db, config, pathOnly, method, user } = ctx;
+
+  if (method === 'GET' && pathOnly === '/api/stories/archive') {
+    const me = requireAuth(ctx);
+    const rows = toPlainAll(
+      db
+        .prepare(
+          `SELECT s.*, 1 AS is_viewed,
+                  (SELECT COUNT(*) FROM story_views sv WHERE sv.story_id = s.id) AS views_count
+           FROM stories s
+           WHERE s.user_id = ?
+           ORDER BY s.created_at DESC
+           LIMIT 100`
+        )
+        .all(me.id)
+    );
+    sendJson(res, 200, { stories: rows.map((r) => mapStoryRow(r)) });
+    return true;
+  }
 
   if (method === 'GET' && pathOnly === '/api/stories') {
     const viewerId = user?.id || 0;
@@ -24,7 +95,7 @@ async function handleStoryRoutes(ctx) {
         .prepare(
           `SELECT s.id, s.user_id, s.media_url, s.media_type, s.caption_text,
                   s.music_title, s.music_artist, s.music_url, s.music_cover, s.music_start,
-                  s.created_at, s.expires_at,
+                  s.audience, s.sticker_json, s.created_at, s.expires_at,
                   u.username, u.full_name, u.avatar_url, u.is_verified,
                   EXISTS (SELECT 1 FROM story_views sv WHERE sv.story_id = s.id AND sv.viewer_id = ?) AS is_viewed,
                   (SELECT COUNT(*) FROM story_views sv2 WHERE sv2.story_id = s.id) AS views_count,
@@ -32,10 +103,30 @@ async function handleStoryRoutes(ctx) {
            FROM stories s
            JOIN users u ON u.id = s.user_id
            WHERE s.expires_at > ?
+             AND (s.audience != 'close_friends' OR s.user_id = ? OR EXISTS (SELECT 1 FROM close_friends cf WHERE cf.user_id = s.user_id AND cf.friend_id = ?))
+             AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id = ? AND b.blocked_id = s.user_id) OR (b.user_id = s.user_id AND b.blocked_id = ?))
            ORDER BY s.created_at ASC`
         )
-        .all(viewerId, viewerId, now)
+        .all(viewerId, viewerId, now, viewerId, viewerId, viewerId, viewerId)
     );
+
+    const pollMap = new Map();
+    if (rows.length > 0) {
+      const sIds = rows.map((r) => r.id);
+      const ph = sIds.map(() => '?').join(',');
+      const votes = toPlainAll(
+        db.prepare(`SELECT story_id, user_id, option_index FROM story_poll_votes WHERE story_id IN (${ph})`).all(...sIds)
+      );
+      for (const v of votes) {
+        let entry = pollMap.get(v.story_id);
+        if (!entry) {
+          entry = { votes: [0, 0], myVote: null };
+          pollMap.set(v.story_id, entry);
+        }
+        if (v.option_index === 0 || v.option_index === 1) entry.votes[v.option_index] += 1;
+        if (viewerId && v.user_id === viewerId) entry.myVote = v.option_index;
+      }
+    }
 
     const groupsMap = new Map();
     for (const r of rows) {
@@ -52,36 +143,18 @@ async function handleStoryRoutes(ctx) {
             is_following: Boolean(r.is_following),
           },
           has_unseen: false,
+          has_close_friends: false,
           stories: [],
           _sortRank: r.user_id === viewerId ? 0 : r.is_following ? 1 : 2,
           _latestAt: r.created_at,
         };
         groupsMap.set(r.user_id, group);
       }
-      const isViewed = Boolean(r.is_viewed);
-      if (!isViewed) group.has_unseen = true;
+      const mapped = mapStoryRow(r, pollMap.get(r.id) || null);
+      if (!mapped.is_viewed) group.has_unseen = true;
+      if (mapped.audience === 'close_friends') group.has_close_friends = true;
       if (r.created_at > group._latestAt) group._latestAt = r.created_at;
-
-      group.stories.push({
-        id: r.id,
-        user_id: r.user_id,
-        media_url: r.media_url,
-        media_type: r.media_type,
-        caption_text: r.caption_text,
-        music: r.music_url
-          ? {
-              title: r.music_title,
-              artist: r.music_artist,
-              url: r.music_url,
-              cover: r.music_cover || '',
-              start: Number(r.music_start || 0),
-            }
-          : null,
-        created_at: r.created_at,
-        expires_at: r.expires_at,
-        is_viewed: isViewed,
-        views_count: Number(r.views_count || 0),
-      });
+      group.stories.push(mapped);
     }
 
     const groups = [...groupsMap.values()]
@@ -106,6 +179,9 @@ async function handleStoryRoutes(ctx) {
     }
 
     const captionText = sanitizeText(fields.caption_text, 200);
+    const audience = fields.audience === 'close_friends' ? 'close_friends' : 'all';
+    const parsedSticker = parseStorySticker(fields.sticker_json);
+    const stickerJson = parsedSticker ? JSON.stringify(parsedSticker) : '';
     const music = resolveMusicFields(fields, files, config);
     fs.mkdirSync(config.uploadDir, { recursive: true });
     const filename = `story_${crypto.randomUUID()}${check.ext}`;
@@ -116,8 +192,8 @@ async function handleStoryRoutes(ctx) {
     const expiresAt = now + 24 * 60 * 60 * 1000;
     const info = db
       .prepare(
-        `INSERT INTO stories (user_id, media_url, media_type, caption_text, music_title, music_artist, music_url, music_cover, music_start, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO stories (user_id, media_url, media_type, caption_text, music_title, music_artist, music_url, music_cover, music_start, audience, sticker_json, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         me.id,
@@ -129,6 +205,8 @@ async function handleStoryRoutes(ctx) {
         music.musicUrl,
         music.musicCover,
         music.musicStart,
+        audience,
+        stickerJson,
         now,
         expiresAt
       );
@@ -136,20 +214,7 @@ async function handleStoryRoutes(ctx) {
     const row = toPlain(
       db.prepare('SELECT * FROM stories WHERE id = ?').get(Number(info.lastInsertRowid))
     );
-    const story = row
-      ? {
-          ...row,
-          music: row.music_url
-            ? {
-                title: row.music_title,
-                artist: row.music_artist,
-                url: row.music_url,
-                cover: row.music_cover || '',
-                start: Number(row.music_start || 0),
-              }
-            : null,
-        }
-      : null;
+    const story = row ? mapStoryRow(row) : null;
     sendJson(res, 201, { story });
     return true;
   }
@@ -282,8 +347,8 @@ async function handleStoryRoutes(ctx) {
     return true;
   }
 
-  // Story actions: /api/stories/:id[/view|viewers|reply]
-  const storyMatch = pathOnly.match(/^\/api\/stories\/(\d+)(?:\/(view|viewers|reply))?$/);
+  // Story actions: /api/stories/:id[/view|viewers|reply|vote]
+  const storyMatch = pathOnly.match(/^\/api\/stories\/(\d+)(?:\/(view|viewers|reply|vote))?$/);
   if (!storyMatch) return false;
 
   const storyId = Number(storyMatch[1]);
@@ -341,6 +406,28 @@ async function handleStoryRoutes(ctx) {
         .all(storyId)
     ).map((v) => ({ ...v, is_verified: Boolean(v.is_verified) }));
     sendJson(res, 200, { viewers });
+    return true;
+  }
+
+  if (subRoute === 'vote' && method === 'POST') {
+    const me = requireAuth(ctx);
+    const body = await readJsonBody(req);
+    const optionIndex = Number(body.option_index);
+    if (optionIndex !== 0 && optionIndex !== 1) {
+      throw new HttpError(400, 'option_index must be 0 or 1');
+    }
+    db.prepare(
+      `INSERT INTO story_poll_votes (story_id, user_id, option_index, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(story_id, user_id) DO UPDATE SET option_index = excluded.option_index`
+    ).run(storyId, me.id, optionIndex, Date.now());
+    const rows = toPlainAll(
+      db.prepare('SELECT option_index FROM story_poll_votes WHERE story_id = ?').all(storyId)
+    );
+    const votes = [0, 0];
+    for (const r of rows) {
+      if (r.option_index === 0 || r.option_index === 1) votes[r.option_index] += 1;
+    }
+    sendJson(res, 200, { votes, my_vote: optionIndex });
     return true;
   }
 

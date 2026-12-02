@@ -48,10 +48,32 @@ function createNotification(db, { recipientId, actorId, type, postId = null, com
   ).run(recipientId, actorId, type, postId, commentText, now);
 }
 
+function parseTaggedUsers(raw) {
+  if (Array.isArray(raw)) {
+    return [...new Set(raw.map((s) => String(s || '').replace(/^@/, '').trim().toLowerCase()).filter(Boolean))].slice(0, 20);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parseTaggedUsers(parsed);
+      } catch {
+        // fallback to comma-split
+      }
+    }
+    return [...new Set(trimmed.split(/[,\s]+/).map((s) => s.replace(/^@/, '').trim().toLowerCase()).filter(Boolean))].slice(0, 20);
+  }
+  return [];
+}
+
 const POST_SELECT_BASE = `
   SELECT
     p.id, p.user_id, p.media_url, p.media_type, p.caption, p.location,
-    p.music_title, p.music_artist, p.music_url, p.music_cover, p.music_start, p.created_at,
+    p.music_title, p.music_artist, p.music_url, p.music_cover, p.music_start,
+    p.is_pinned, p.is_archived, p.views_count, p.comments_disabled, p.hide_likes, p.tagged_users,
+    p.created_at,
     u.username, u.full_name, u.avatar_url, u.is_verified,
     (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
     (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
@@ -126,19 +148,37 @@ function enrichPosts(db, rawPosts, viewerId) {
   const commentRows = toPlainAll(
     db
       .prepare(
-        `SELECT c.id, c.post_id, c.user_id, c.text, c.created_at, u.username, u.avatar_url, u.is_verified
+        `SELECT c.id, c.post_id, c.user_id, c.parent_id, c.is_pinned, c.text, c.created_at,
+                u.username, u.avatar_url, u.is_verified,
+                (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id) AS likes_count
          FROM comments c
          JOIN users u ON u.id = c.user_id
          WHERE c.post_id IN (${placeholders})
-         ORDER BY c.created_at ASC`
+         ORDER BY c.is_pinned DESC, c.created_at ASC`
       )
       .all(...postIds)
   );
 
+  const likedCommentsSet = new Set();
+  if (viewerId && commentRows.length > 0) {
+    const cIds = commentRows.map((c) => c.id);
+    const cPlaceholders = cIds.map(() => '?').join(',');
+    const clRows = db
+      .prepare(`SELECT comment_id FROM comment_likes WHERE user_id = ? AND comment_id IN (${cPlaceholders})`)
+      .all(viewerId, ...cIds);
+    for (const r of clRows) likedCommentsSet.add(r.comment_id);
+  }
+
   const commentsByPost = new Map();
   for (const c of commentRows) {
     const arr = commentsByPost.get(c.post_id) || [];
-    arr.push(c);
+    arr.push({
+      ...c,
+      is_verified: Boolean(c.is_verified),
+      is_pinned: Boolean(c.is_pinned),
+      likes_count: Number(c.likes_count || 0),
+      is_liked: likedCommentsSet.has(c.id),
+    });
     commentsByPost.set(c.post_id, arr);
   }
 
@@ -157,6 +197,12 @@ function enrichPosts(db, rawPosts, viewerId) {
       media,
       caption: p.caption,
       location: p.location,
+      is_pinned: Boolean(p.is_pinned),
+      is_archived: Boolean(p.is_archived),
+      views_count: Number(p.views_count || 0),
+      comments_disabled: Boolean(p.comments_disabled),
+      hide_likes: Boolean(p.hide_likes),
+      tagged_users: parseTaggedUsers(p.tagged_users),
       music: p.music_url
         ? {
             title: p.music_title,
@@ -193,7 +239,7 @@ function getProfileSummary(db, userRow, viewerId) {
   const stats = db
     .prepare(
       `SELECT
-         (SELECT COUNT(*) FROM posts WHERE user_id = ?) AS posts_count,
+         (SELECT COUNT(*) FROM posts WHERE user_id = ? AND is_archived = 0) AS posts_count,
          (SELECT COUNT(*) FROM follows WHERE following_id = ?) AS followers_count,
          (SELECT COUNT(*) FROM follows WHERE follower_id = ?) AS following_count`
     )
@@ -201,6 +247,8 @@ function getProfileSummary(db, userRow, viewerId) {
 
   let isFollowing = false;
   let hasPendingRequest = false;
+  let isBlocked = false;
+  let isCloseFriend = false;
   if (viewerId && viewerId !== u.id) {
     const f = db
       .prepare('SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?')
@@ -212,6 +260,14 @@ function getProfileSummary(db, userRow, viewerId) {
         .get(viewerId, u.id);
       hasPendingRequest = Boolean(r);
     }
+    const b = db
+      .prepare('SELECT 1 FROM blocked_users WHERE user_id = ? AND blocked_id = ?')
+      .get(viewerId, u.id);
+    isBlocked = Boolean(b);
+    const cf = db
+      .prepare('SELECT 1 FROM close_friends WHERE user_id = ? AND friend_id = ?')
+      .get(viewerId, u.id);
+    isCloseFriend = Boolean(cf);
   }
 
   const isPrivate = Boolean(u.is_private);
@@ -236,12 +292,16 @@ function getProfileSummary(db, userRow, viewerId) {
     website: u.website,
     is_verified: Boolean(u.is_verified),
     is_private: isPrivate,
+    last_active_at: Number(u.last_active_at || 0),
+    is_online: Number(u.last_active_at || 0) > 0 && now - Number(u.last_active_at) < 120000,
     created_at: u.created_at,
     posts_count: Number(stats?.posts_count || 0),
     followers_count: Number(stats?.followers_count || 0),
     following_count: Number(stats?.following_count || 0),
     is_following: isFollowing,
     has_pending_request: hasPendingRequest,
+    is_blocked: isBlocked,
+    is_close_friend: isCloseFriend,
     can_view_posts: canViewPosts,
     is_self: viewerId === u.id,
     has_active_story: canViewPosts && Number(storyRow?.active_count || 0) > 0,
@@ -259,6 +319,7 @@ module.exports = {
   requireAuth,
   getBadgeCounts,
   createNotification,
+  parseTaggedUsers,
   POST_SELECT_BASE,
   enrichPosts,
   getProfileSummary,

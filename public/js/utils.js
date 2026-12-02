@@ -67,7 +67,7 @@ export function showToast(message, isError = false) {
   }, 3000);
 }
 
-export function renderAvatar(url, size = 36, { ring = false, seen = false, alt = 'User avatar' } = {}) {
+export function renderAvatar(url, size = 36, { ring = false, seen = false, closeFriend = false, online = false, alt = 'User avatar' } = {}) {
   const img = h('img', {
     src: resolveUrl(url || '/seed/avatar_default.png'),
     alt,
@@ -75,8 +75,14 @@ export function renderAvatar(url, size = 36, { ring = false, seen = false, alt =
     style: { width: `${size}px`, height: `${size}px` },
     loading: 'lazy',
   });
-  if (!ring) return img;
-  return h('span', { className: `avatar-ring${seen ? ' seen' : ''}` }, img);
+  let core = img;
+  if (ring) {
+    core = h('span', { className: `avatar-ring${seen ? ' seen' : ''}${closeFriend ? ' close-friend' : ''}` }, img);
+  }
+  if (online) {
+    return h('span', { className: 'avatar-online-wrap' }, core, h('span', { className: 'online-dot', title: 'Active now' }));
+  }
+  return core;
 }
 
 export function renderVerifiedBadge() {

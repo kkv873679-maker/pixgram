@@ -15,12 +15,17 @@ import {
 
 export function renderMessagesView() {
   let activePeer = store.dmActivePeer || null;
+  let activeGroupId = null;
   store.dmActivePeer = null;
 
   let pollTimer = null;
   let vanishMode = false;
+  let replyToMsg = null;
+  let chatTheme = 'default';
   let recorder = null;
   let recordedChunks = [];
+
+  const CHAT_THEMES = ['default', 'love', 'midnight', 'ocean', 'sunset'];
 
   const shell = h('div', { className: `dm-shell${activePeer ? ' thread-open' : ''}` });
   const threadsPane = h('div', { className: 'dm-threads-pane' });
@@ -35,20 +40,80 @@ export function renderMessagesView() {
   const notesStrip = h('div', { className: 'notes-strip' });
   const threadList = h('div', { className: 'dm-thread-list' });
 
+  function openNewGroupModal() {
+    const nameInput = h('input', {
+      type: 'text',
+      className: 'input',
+      placeholder: 'Group name (e.g. Squad, Family)...',
+      maxLength: 50,
+      required: true,
+    });
+    const usersInput = h('input', {
+      type: 'text',
+      className: 'input',
+      placeholder: 'Add usernames (comma separated, e.g. rahul, priya)',
+      maxLength: 200,
+    });
+    const createBtn = h('button', { type: 'submit', className: 'btn btn-primary btn-full' }, 'Create Group Chat');
+    const form = h(
+      'form',
+      {
+        onSubmit: async (e) => {
+          e.preventDefault();
+          const name = nameInput.value.trim();
+          if (!name) return;
+          createBtn.disabled = true;
+          try {
+            const usernames = usersInput.value
+              .split(/[,\s]+/)
+              .map((s) => s.replace(/^@/, '').trim())
+              .filter(Boolean);
+            const res = await api.post('/api/messages/groups', { name, usernames });
+            closeModal();
+            showToast(`Group "${res.group.name}" created!`);
+            await loadThreads(searchInput.value.trim());
+            openGroupChat(res.group.id);
+          } catch (err) {
+            showToast(err.message, true);
+            createBtn.disabled = false;
+          }
+        },
+      },
+      h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Group Name'), nameInput),
+      h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Members'), usersInput),
+      createBtn
+    );
+    createModalShell('New Group Chat', form);
+  }
+
   threadsPane.append(
     h(
       'div',
       { className: 'dm-pane-header' },
       h('span', {}, store.user?.username || 'Messages'),
       h(
-        'button',
-        {
-          type: 'button',
-          className: 'icon-btn',
-          title: 'Ask PixAI',
-          onClick: () => navigate('/ai'),
-        },
-        icons.aiRing(22)
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: '4px' } },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            title: 'Create Group Chat',
+            onClick: openNewGroupModal,
+          },
+          icons.group(21)
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            title: 'Ask PixAI',
+            onClick: () => navigate('/ai'),
+          },
+          icons.aiRing(22)
+        )
       )
     ),
     h('div', { style: { padding: '8px 12px', borderBottom: '1px solid var(--border-subtle)' } }, searchInput),
@@ -167,8 +232,9 @@ export function renderMessagesView() {
 
   async function loadThreads(searchQuery = '') {
     try {
-      const [threadsRes, searchRes] = await Promise.all([
+      const [threadsRes, groupsRes, searchRes] = await Promise.all([
         api.get('/api/messages/threads'),
+        api.get('/api/messages/groups'),
         searchQuery
           ? api.get(`/api/users/search?q=${encodeURIComponent(searchQuery)}&limit=10`)
           : Promise.resolve({ users: [] }),
@@ -225,17 +291,37 @@ export function renderMessagesView() {
         return;
       }
 
-      if (!threadsRes.threads.length) {
+      if (!threadsRes.threads.length && !(groupsRes.groups || []).length) {
         threadList.appendChild(
           h(
             'div',
             { className: 'empty-state' },
             icons.send(34),
             h('h3', {}, 'No messages yet'),
-            h('p', {}, 'Search someone above to chat or video call!')
+            h('p', {}, 'Search someone above to chat, create a Group, or Video Call!')
           )
         );
         return;
+      }
+
+      for (const grp of groupsRes.groups || []) {
+        threadList.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: `dm-thread-item${activeGroupId === grp.id ? ' active' : ''}`,
+              onClick: () => openGroupChat(grp.id),
+            },
+            h('span', { className: 'music-cover-fallback', style: { width: '42px', height: '42px', borderRadius: '50%' } }, icons.group(20)),
+            h(
+              'div',
+              { style: { minWidth: 0, flex: 1 } },
+              h('div', { style: { fontWeight: 700 } }, grp.name),
+              h('div', { className: 'user-row-sub' }, grp.last_text || `${grp.members_count || 1} members`)
+            )
+          )
+        );
       }
 
       for (const t of threadsRes.threads) {
@@ -254,7 +340,7 @@ export function renderMessagesView() {
               className: `dm-thread-item${activePeer === t.peer.username ? ' active' : ''}`,
               onClick: () => openThread(t.peer.username),
             },
-            renderAvatar(t.peer.avatar_url, 44),
+            renderAvatar(t.peer.avatar_url, 44, { online: Boolean(t.peer.is_online) }),
             h(
               'div',
               { style: { minWidth: 0, flex: 1 } },
@@ -305,9 +391,101 @@ export function renderMessagesView() {
     );
   }
 
+  async function openGroupChat(groupId) {
+    activePeer = null;
+    activeGroupId = groupId;
+    if (pollTimer) clearInterval(pollTimer);
+    shell.classList.add('thread-open');
+    loadThreads(searchInput.value.trim());
+
+    chatPane.innerHTML = '';
+    const headerSlot = h('div', { className: 'dm-pane-header' }, 'Loading group...');
+    const messagesScroll = h('div', { className: 'dm-messages-scroll' });
+    const msgInput = h('input', { type: 'text', placeholder: 'Message group...', maxLength: 1000 });
+    const composer = h(
+      'form',
+      {
+        className: 'dm-composer',
+        onSubmit: async (e) => {
+          e.preventDefault();
+          const text = msgInput.value.trim();
+          if (!text) return;
+          msgInput.value = '';
+          await api.post(`/api/messages/groups/${groupId}`, { text });
+          await fetchGroup(true);
+          loadThreads(searchInput.value.trim());
+        },
+      },
+      msgInput,
+      h('button', { type: 'submit', className: 'btn btn-primary btn-sm' }, 'Send')
+    );
+    chatPane.append(headerSlot, messagesScroll, composer);
+
+    let lastSig = '';
+    async function fetchGroup(force = false) {
+      if (activeGroupId !== groupId) return;
+      try {
+        const res = await api.get(`/api/messages/groups/${groupId}`);
+        headerSlot.innerHTML = '';
+        headerSlot.append(
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'icon-btn',
+                onClick: () => {
+                  activeGroupId = null;
+                  if (pollTimer) clearInterval(pollTimer);
+                  shell.classList.remove('thread-open');
+                  renderEmptyChatPane();
+                },
+              },
+              icons.back(20)
+            ),
+            h('strong', {}, res.group.name),
+            h('span', { className: 'user-row-sub' }, `(${res.members.length} members)`)
+          )
+        );
+        const sig = res.messages.map((m) => m.id).join(',');
+        if (force || sig !== lastSig) {
+          lastSig = sig;
+          messagesScroll.innerHTML = '';
+          if (!res.messages.length) {
+            messagesScroll.appendChild(h('div', { className: 'empty-state' }, 'Say hi to your group!'));
+          } else {
+            for (const m of res.messages) {
+              const isMine = store.user && m.sender_id === store.user.id;
+              messagesScroll.appendChild(
+                h(
+                  'div',
+                  { className: `dm-bubble-wrap ${isMine ? 'mine' : 'theirs'}` },
+                  !isMine ? h('span', { className: 'post-time', style: { marginBottom: '2px' } }, `@${m.sender_username}`) : null,
+                  h('div', { className: 'dm-bubble' }, m.text),
+                  h('span', { className: 'post-time' }, formatRelativeTime(m.created_at))
+                )
+              );
+            }
+          }
+          if (force) messagesScroll.scrollTop = messagesScroll.scrollHeight;
+        }
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+    await fetchGroup(true);
+    pollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') fetchGroup(false);
+    }, 3000);
+  }
+
   async function openThread(username) {
+    activeGroupId = null;
     activePeer = username;
     vanishMode = false;
+    replyToMsg = null;
     shell.classList.add('thread-open');
     loadThreads(searchInput.value.trim());
 
@@ -316,12 +494,37 @@ export function renderMessagesView() {
     const vanishSlot = h('div');
     const messagesScroll = h('div', { className: 'dm-messages-scroll' });
     const typingSlot = h('div');
+    const replySlot = h('div');
     const msgInput = h('input', {
       type: 'text',
       placeholder: 'Message...',
       maxLength: 1000,
     });
     const sendBtn = h('button', { type: 'submit', className: 'btn btn-primary btn-sm' }, 'Send');
+
+    function renderReplyBar() {
+      replySlot.innerHTML = '';
+      if (!replyToMsg) return;
+      replySlot.appendChild(
+        h(
+          'div',
+          { className: 'vanish-banner', style: { background: 'var(--surface-elevated)' } },
+          h('span', {}, `Replying to: "${(replyToMsg.text || replyToMsg.media_type || 'message').slice(0, 48)}"`),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'icon-btn',
+              onClick: () => {
+                replyToMsg = null;
+                renderReplyBar();
+              },
+            },
+            icons.close(14)
+          )
+        )
+      );
+    }
 
     let lastTypingSent = 0;
     msgInput.addEventListener('input', () => {
@@ -419,8 +622,11 @@ export function renderMessagesView() {
             await api.post(`/api/messages/with/${encodeURIComponent(username)}`, {
               text,
               is_vanish: vanishMode,
+              reply_to_id: replyToMsg?.id || null,
             });
             msgInput.value = '';
+            replyToMsg = null;
+            renderReplyBar();
             await fetchMessages(true);
             loadThreads(searchInput.value.trim());
           } catch (err) {
@@ -477,7 +683,7 @@ export function renderMessagesView() {
       );
     }
 
-    chatPane.append(headerSlot, vanishSlot, messagesScroll, typingSlot, composer);
+    chatPane.append(headerSlot, vanishSlot, messagesScroll, typingSlot, replySlot, composer);
 
     let lastSignature = '';
 
@@ -485,6 +691,9 @@ export function renderMessagesView() {
       if (activePeer !== username) return;
       try {
         const data = await api.get(`/api/messages/with/${encodeURIComponent(username)}`);
+        chatTheme = data.chat_theme || 'default';
+        messagesScroll.className = `dm-messages-scroll${chatTheme !== 'default' ? ` dm-theme-${chatTheme}` : ''}`;
+
         headerSlot.innerHTML = '';
         headerSlot.append(
           h(
@@ -511,12 +720,29 @@ export function renderMessagesView() {
               'button',
               {
                 type: 'button',
-                style: { display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, minWidth: 0 },
+                style: { display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, minWidth: 0, textAlign: 'left' },
                 onClick: () => openProfile(data.peer.username),
               },
-              renderAvatar(data.peer.avatar_url, 32),
-              h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, data.peer.username),
-              data.peer.is_verified ? renderVerifiedBadge() : null
+              renderAvatar(data.peer.avatar_url, 34, { online: Boolean(data.peer.is_online) }),
+              h(
+                'div',
+                { style: { minWidth: 0 } },
+                h(
+                  'div',
+                  { style: { display: 'flex', alignItems: 'center', gap: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                  data.peer.username,
+                  data.peer.is_verified ? renderVerifiedBadge() : null
+                ),
+                h(
+                  'div',
+                  { className: 'user-row-sub', style: { fontSize: '11px', fontWeight: 400 } },
+                  data.peer.is_online
+                    ? 'Active now'
+                    : data.peer.last_active_at
+                    ? `Active ${formatRelativeTime(data.peer.last_active_at)}`
+                    : 'Direct message'
+                )
+              )
             )
           ),
           h(
@@ -547,6 +773,22 @@ export function renderMessagesView() {
               {
                 type: 'button',
                 className: 'icon-btn',
+                title: 'Change Chat Theme',
+                onClick: async () => {
+                  const next = CHAT_THEMES[(CHAT_THEMES.indexOf(chatTheme) + 1) % CHAT_THEMES.length];
+                  const res = await api.post(`/api/messages/with/${encodeURIComponent(username)}/theme`, { theme: next });
+                  chatTheme = res.theme;
+                  messagesScroll.className = `dm-messages-scroll${chatTheme !== 'default' ? ` dm-theme-${chatTheme}` : ''}`;
+                  showToast(`Chat Theme: ${chatTheme}`);
+                },
+              },
+              icons.palette(18)
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'icon-btn',
                 style: { color: vanishMode ? 'var(--accent)' : undefined },
                 title: 'Toggle Private Vanish Mode',
                 onClick: () => {
@@ -565,7 +807,7 @@ export function renderMessagesView() {
           typingSlot.appendChild(h('div', { className: 'typing-pill' }, `${data.peer.username} is typing...`));
         }
 
-        const signature = data.messages.map((m) => `${m.id}:${m.is_liked ? 1 : 0}`).join(',');
+        const signature = data.messages.map((m) => `${m.id}:${m.is_liked ? 1 : 0}:${m.is_read ? 1 : 0}`).join(',');
         if (forceScroll || signature !== lastSignature) {
           const shouldStickBottom =
             forceScroll ||
@@ -618,15 +860,65 @@ export function renderMessagesView() {
 
               const heartPill = m.is_liked ? h('span', { className: 'dm-heart-pill' }, '❤️') : null;
 
+              const replyBlock = m.replied_message
+                ? h('div', { className: 'dm-reply-quote' }, m.replied_message.text || m.replied_message.media_type || 'Message')
+                : null;
+
+              const msgActions = h(
+                'div',
+                { className: 'dm-msg-actions' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'icon-btn',
+                    title: 'Reply',
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      replyToMsg = m;
+                      renderReplyBar();
+                      msgInput.focus();
+                    },
+                  },
+                  icons.reply(14)
+                ),
+                isMine
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'icon-btn',
+                        title: 'Unsend',
+                        onClick: async (e) => {
+                          e.stopPropagation();
+                          await api.del(`/api/messages/${m.id}`);
+                          await fetchMessages(false);
+                          loadThreads(searchInput.value.trim());
+                        },
+                      },
+                      icons.trash(13)
+                    )
+                  : null
+              );
+
+              const lastMine = data.messages.filter((x) => store.user && x.sender_id === store.user.id).slice(-1)[0];
+              const isSeenReceipt = isMine && lastMine && lastMine.id === m.id && m.is_read;
+
               const bubbleWrap = h(
                 'div',
                 { className: `dm-bubble-wrap ${isMine ? 'mine' : 'theirs'}${m.is_vanish ? ' vanish' : ''}` },
                 storyReplyTag,
+                replyBlock,
                 sharedCard,
                 mediaAttachment,
                 m.text ? h('div', { className: 'dm-bubble' }, m.text) : null,
                 heartPill,
-                h('span', { className: 'post-time' }, `${m.is_vanish ? '🛡️ ' : ''}${formatRelativeTime(m.created_at)}`)
+                h(
+                  'div',
+                  { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+                  h('span', { className: 'post-time' }, `${m.is_vanish ? '🛡️ ' : ''}${formatRelativeTime(m.created_at)}${isSeenReceipt ? ' • Seen' : ''}`),
+                  msgActions
+                )
               );
 
               let lastTap = 0;

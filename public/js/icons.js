@@ -152,6 +152,35 @@ export const icons = {
       '<path d="m12 3 1.8 4.8L18.6 9.6l-4.8 1.8L12 16.2l-1.8-4.8L5.4 9.6l4.8-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>',
       { size }
     ),
+  pin: (size = 16) =>
+    svgIcon('<path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V5a1 1 0 0 1 1-1h1V2H7v2h1a1 1 0 0 1 1 1z"/>', { size }),
+  archive: (size = 19) =>
+    svgIcon('<rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M10 13h4"/>', { size }),
+  qr: (size = 19) =>
+    svgIcon(
+      '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 14h3M14 21h7M21 17v4"/>',
+      { size }
+    ),
+  chart: (size = 19) =>
+    svgIcon('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', { size }),
+  brush: (size = 18) =>
+    svgIcon('<path d="m18 2 4 4-9.5 9.5a2.1 2.1 0 0 1-1 .5l-4 1 1-4c.1-.4.3-.7.5-1zM15 5l4 4"/>', { size }),
+  sticker: (size = 18) =>
+    svgIcon('<path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5z"/><path d="M14 3v6h6M8 13h.01M16 13h.01M8 16s1.5 2 4 2 4-2 4-2"/>', { size }),
+  tagUser: (size = 19) =>
+    svgIcon('<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>', { size }),
+  star: (filled = false, size = 18) =>
+    svgIcon('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>', { size, filled }),
+  block: (size = 18) =>
+    svgIcon('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6 18.4 18.4"/>', { size }),
+  reply: (size = 16) =>
+    svgIcon('<path d="M9 17 4 12l5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>', { size }),
+  palette: (size = 18) =>
+    svgIcon('<circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="13" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="12" r="1.2" fill="currentColor"/>', { size }),
+  group: (size = 19) =>
+    svgIcon('<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2a5 5 0 0 1 10 0v2"/><circle cx="17" cy="9" r="2.8"/><path d="M22 20v-1.5a4 4 0 0 0-4-4"/>', { size }),
+  cameraFlip: (size = 20) =>
+    svgIcon('<path d="M17 2.1 20 5l-3 2.9"/><path d="M3 12a9 9 0 0 1 15-6.7L20 5"/><path d="M7 21.9 4 19l3-2.9"/><path d="M21 12a9 9 0 0 1-15 6.7L4 19"/>', { size }),
   aiRing: (size = 22) => {
     const span = document.createElement('span');
     span.className = 'ai-ring-icon';

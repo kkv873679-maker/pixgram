@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { openQrProfileModal } from '../components/instaExtras.js';
 import {
   openCreateHighlightModal,
   openEditProfileModal,
@@ -36,6 +37,8 @@ function safeExternalUrl(raw) {
 export function renderProfileView(usernameParam) {
   const targetUsername = usernameParam || store.user?.username;
   let activeTab = 'posts';
+  let activeCollectionId = null;
+  let savedCollections = [];
   let profileData = null;
   let allPosts = [];
   let highlights = [];
@@ -74,14 +77,65 @@ export function renderProfileView(usernameParam) {
 
     if (activeTab === 'reels') {
       items = allPosts.filter((p) => p.media_type === 'video');
-    } else if (activeTab === 'saved') {
+    } else if (activeTab === 'tagged') {
       try {
-        const res = await api.get(`/api/users/${encodeURIComponent(profileData.username)}/saved`);
+        const res = await api.get(`/api/users/${encodeURIComponent(profileData.username)}/tagged`);
         items = res.posts || [];
       } catch (err) {
         gridSlot.appendChild(h('div', { className: 'empty-state' }, err.message));
         return;
       }
+    } else if (activeTab === 'saved') {
+      try {
+        const [colRes, res] = await Promise.all([
+          api.get('/api/users/collections'),
+          api.get(
+            `/api/users/${encodeURIComponent(profileData.username)}/saved${
+              activeCollectionId ? `?collection_id=${activeCollectionId}` : ''
+            }`
+          ),
+        ]);
+        savedCollections = colRes.collections || [];
+        items = res.posts || [];
+      } catch (err) {
+        gridSlot.appendChild(h('div', { className: 'empty-state' }, err.message));
+        return;
+      }
+    }
+
+    if (activeTab === 'saved') {
+      const colBar = h('div', { className: 'chip-row', style: { padding: '8px 4px 10px' } });
+      colBar.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            className: `pill-tab${!activeCollectionId ? ' active' : ''}`,
+            onClick: () => {
+              activeCollectionId = null;
+              renderTabGrid(gridSlot);
+            },
+          },
+          'All Saved'
+        )
+      );
+      for (const col of savedCollections) {
+        colBar.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: `pill-tab${activeCollectionId === col.id ? ' active' : ''}`,
+              onClick: () => {
+                activeCollectionId = col.id;
+                renderTabGrid(gridSlot);
+              },
+            },
+            `${col.name} (${col.items_count || 0})`
+          )
+        );
+      }
+      gridSlot.appendChild(colBar);
     }
 
     if (!items.length) {
@@ -95,6 +149,8 @@ export function renderProfileView(usernameParam) {
             {},
             activeTab === 'saved'
               ? 'No saved posts yet'
+              : activeTab === 'tagged'
+              ? 'No tagged posts yet'
               : activeTab === 'reels'
               ? 'No reels yet'
               : 'No posts yet'
@@ -118,6 +174,10 @@ export function renderProfileView(usernameParam) {
           : isMulti
           ? h('span', { className: 'grid-badge-top' }, icons.carousel(18))
           : null;
+      const pinBadge =
+        post.is_pinned && activeTab === 'posts'
+          ? h('span', { className: 'grid-badge-top', style: { right: 'auto', left: '6px' }, title: 'Pinned' }, icons.pin(15))
+          : null;
 
       grid.appendChild(
         h(
@@ -129,6 +189,7 @@ export function renderProfileView(usernameParam) {
           },
           mediaEl,
           topBadge,
+          pinBadge,
           h(
             'div',
             { className: 'grid-tile-overlay' },
@@ -268,7 +329,30 @@ export function renderProfileView(usernameParam) {
             onClick: () => startCall(u, 'video'),
           },
           icons.videoCall(18)
-        )
+        ),
+        store.user
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: `btn btn-sm ${u.is_close_friend ? 'btn-primary' : 'btn-secondary'}`,
+                title: 'Close Friend',
+                onClick: async (e) => {
+                  const b = e.currentTarget;
+                  if (u.is_close_friend) {
+                    await api.del(`/api/users/close-friends/${encodeURIComponent(u.username)}`);
+                    u.is_close_friend = false;
+                  } else {
+                    await api.post(`/api/users/close-friends/${encodeURIComponent(u.username)}`);
+                    u.is_close_friend = true;
+                  }
+                  b.className = `btn btn-sm ${u.is_close_friend ? 'btn-primary' : 'btn-secondary'}`;
+                  showToast(u.is_close_friend ? 'Added to Close Friends ★' : 'Removed from Close Friends');
+                },
+              },
+              icons.star(Boolean(u.is_close_friend), 16)
+            )
+          : null
       );
     }
 
@@ -311,6 +395,16 @@ export function renderProfileView(usernameParam) {
                 'button',
                 {
                   type: 'button',
+                  className: 'icon-btn',
+                  title: 'My QR Code',
+                  onClick: () => openQrProfileModal(u),
+                },
+                icons.qr(19)
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
                   className: 'btn btn-secondary btn-sm',
                   style: { color: 'var(--danger)' },
                   onClick: async () => {
@@ -332,6 +426,27 @@ export function renderProfileView(usernameParam) {
                 },
                 icons.menu(22)
               )
+            )
+          : store.user
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-secondary btn-sm',
+                style: { color: u.is_blocked ? 'var(--accent)' : 'var(--danger)' },
+                onClick: async () => {
+                  if (u.is_blocked) {
+                    await api.del(`/api/users/${encodeURIComponent(u.username)}/block`);
+                    showToast(`Unblocked @${u.username}`);
+                  } else {
+                    await api.post(`/api/users/${encodeURIComponent(u.username)}/block`);
+                    showToast(`Blocked @${u.username}`);
+                  }
+                  loadProfile();
+                },
+              },
+              icons.block(14),
+              u.is_blocked ? 'Unblock' : 'Block'
             )
           : null
       ),
@@ -459,13 +574,12 @@ export function renderProfileView(usernameParam) {
 
     const gridSlot = h('div');
     const tabsBar = h('div', { className: 'profile-tabs' });
-    if (!u.is_self) {
-      tabsBar.style.gridTemplateColumns = 'repeat(2, 1fr)';
-    }
+    tabsBar.style.gridTemplateColumns = u.is_self ? 'repeat(4, 1fr)' : 'repeat(3, 1fr)';
 
     const tabs = [
       { id: 'posts', label: 'Posts', icon: icons.grid(20) },
       { id: 'reels', label: 'Reels', icon: icons.reels(false, 20) },
+      { id: 'tagged', label: 'Tagged', icon: icons.tagUser(20) },
     ];
     if (u.is_self) {
       tabs.push({ id: 'saved', label: 'Saved', icon: icons.bookmark(false, 20) });

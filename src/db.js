@@ -31,6 +31,7 @@ function createDatabase(dbPath) {
       website TEXT NOT NULL DEFAULT '',
       is_verified INTEGER NOT NULL DEFAULT 0,
       is_private INTEGER NOT NULL DEFAULT 0,
+      last_active_at INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
 
@@ -54,6 +55,12 @@ function createDatabase(dbPath) {
       music_url TEXT NOT NULL DEFAULT '',
       music_cover TEXT NOT NULL DEFAULT '',
       music_start INTEGER NOT NULL DEFAULT 0,
+      is_pinned INTEGER NOT NULL DEFAULT 0,
+      is_archived INTEGER NOT NULL DEFAULT 0,
+      views_count INTEGER NOT NULL DEFAULT 0,
+      comments_disabled INTEGER NOT NULL DEFAULT 0,
+      hide_likes INTEGER NOT NULL DEFAULT 0,
+      tagged_users TEXT NOT NULL DEFAULT '[]',
       created_at INTEGER NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
@@ -76,23 +83,45 @@ function createDatabase(dbPath) {
       FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS saved_collections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS saves (
       user_id INTEGER NOT NULL,
       post_id INTEGER NOT NULL,
+      collection_id INTEGER,
       created_at INTEGER NOT NULL,
       PRIMARY KEY (user_id, post_id),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+      FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
+      FOREIGN KEY (collection_id) REFERENCES saved_collections(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS comments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       post_id INTEGER NOT NULL,
       user_id INTEGER NOT NULL,
+      parent_id INTEGER,
+      is_pinned INTEGER NOT NULL DEFAULT 0,
       text TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (parent_id) REFERENCES comments(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS comment_likes (
+      user_id INTEGER NOT NULL,
+      comment_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, comment_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (comment_id) REFERENCES comments(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS follows (
@@ -126,6 +155,8 @@ function createDatabase(dbPath) {
       music_url TEXT NOT NULL DEFAULT '',
       music_cover TEXT NOT NULL DEFAULT '',
       music_start INTEGER NOT NULL DEFAULT 0,
+      audience TEXT NOT NULL DEFAULT 'all',
+      sticker_json TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -188,6 +219,7 @@ function createDatabase(dbPath) {
       text TEXT NOT NULL DEFAULT '',
       post_id INTEGER,
       story_id INTEGER,
+      reply_to_id INTEGER,
       media_url TEXT NOT NULL DEFAULT '',
       media_type TEXT NOT NULL DEFAULT '',
       is_liked INTEGER NOT NULL DEFAULT 0,
@@ -212,6 +244,71 @@ function createDatabase(dbPath) {
       created_at INTEGER NOT NULL,
       FOREIGN KEY (caller_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (callee_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS story_poll_votes (
+      story_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      option_index INTEGER NOT NULL CHECK (option_index IN (0, 1)),
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (story_id, user_id),
+      FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS close_friends (
+      user_id INTEGER NOT NULL,
+      friend_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, friend_id),
+      CHECK (user_id != friend_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (friend_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS blocked_users (
+      user_id INTEGER NOT NULL,
+      blocked_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, blocked_id),
+      CHECK (user_id != blocked_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (blocked_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_themes (
+      pair_key TEXT PRIMARY KEY,
+      theme TEXT NOT NULL DEFAULT 'default',
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS group_chats (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      created_by INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS group_members (
+      group_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      joined_at INTEGER NOT NULL,
+      PRIMARY KEY (group_id, user_id),
+      FOREIGN KEY (group_id) REFERENCES group_chats(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS group_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      group_id INTEGER NOT NULL,
+      sender_id INTEGER NOT NULL,
+      text TEXT NOT NULL DEFAULT '',
+      media_url TEXT NOT NULL DEFAULT '',
+      media_type TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (group_id) REFERENCES group_chats(id) ON DELETE CASCADE,
+      FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS typing_status (
@@ -251,8 +348,47 @@ function createDatabase(dbPath) {
   if (!hasColumn(db, 'users', 'is_private')) {
     db.exec('ALTER TABLE users ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0');
   }
+  if (!hasColumn(db, 'users', 'last_active_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN last_active_at INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!hasColumn(db, 'saves', 'collection_id')) {
+    db.exec('ALTER TABLE saves ADD COLUMN collection_id INTEGER');
+  }
+  if (!hasColumn(db, 'comments', 'parent_id')) {
+    db.exec('ALTER TABLE comments ADD COLUMN parent_id INTEGER');
+  }
+  if (!hasColumn(db, 'comments', 'is_pinned')) {
+    db.exec('ALTER TABLE comments ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!hasColumn(db, 'posts', 'is_pinned')) {
+    db.exec('ALTER TABLE posts ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!hasColumn(db, 'posts', 'is_archived')) {
+    db.exec('ALTER TABLE posts ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!hasColumn(db, 'posts', 'views_count')) {
+    db.exec('ALTER TABLE posts ADD COLUMN views_count INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!hasColumn(db, 'posts', 'comments_disabled')) {
+    db.exec('ALTER TABLE posts ADD COLUMN comments_disabled INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!hasColumn(db, 'posts', 'hide_likes')) {
+    db.exec('ALTER TABLE posts ADD COLUMN hide_likes INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!hasColumn(db, 'posts', 'tagged_users')) {
+    db.exec("ALTER TABLE posts ADD COLUMN tagged_users TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!hasColumn(db, 'stories', 'audience')) {
+    db.exec("ALTER TABLE stories ADD COLUMN audience TEXT NOT NULL DEFAULT 'all'");
+  }
+  if (!hasColumn(db, 'stories', 'sticker_json')) {
+    db.exec("ALTER TABLE stories ADD COLUMN sticker_json TEXT NOT NULL DEFAULT ''");
+  }
   if (!hasColumn(db, 'messages', 'story_id')) {
     db.exec('ALTER TABLE messages ADD COLUMN story_id INTEGER');
+  }
+  if (!hasColumn(db, 'messages', 'reply_to_id')) {
+    db.exec('ALTER TABLE messages ADD COLUMN reply_to_id INTEGER');
   }
   if (!hasColumn(db, 'messages', 'media_url')) {
     db.exec("ALTER TABLE messages ADD COLUMN media_url TEXT NOT NULL DEFAULT ''");

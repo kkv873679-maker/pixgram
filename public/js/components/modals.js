@@ -9,6 +9,14 @@ import {
   renderVerifiedBadge,
   showToast,
 } from '../utils.js';
+import {
+  openArchiveModal,
+  openBlockedUsersModal,
+  openCloseFriendsModal,
+  openInsightsModal,
+  openQrProfileModal,
+  openSaveToCollectionModal,
+} from './instaExtras.js';
 
 let activeCleanup = null;
 
@@ -61,42 +69,234 @@ export function createModalShell(title, bodyNode, footerNode = null) {
 }
 
 export async function openCommentsModal(post, { onCountChange } = {}) {
+  let replyTo = null; // { id, username }
   const listWrap = h('div', {}, h('p', { className: 'user-row-sub' }, 'Loading comments...'));
+  const replyBanner = h('div', { style: { display: 'none', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '6px' } });
   const input = h('input', {
     type: 'text',
     className: 'input',
-    placeholder: 'Add a comment...',
+    placeholder: post.comments_disabled ? 'Comments are turned off' : 'Add a comment...',
+    disabled: Boolean(post.comments_disabled),
     maxLength: 500,
   });
-  const submitBtn = h('button', { type: 'submit', className: 'btn btn-primary btn-sm' }, 'Post');
+  const submitBtn = h(
+    'button',
+    { type: 'submit', className: 'btn btn-primary btn-sm', disabled: Boolean(post.comments_disabled) },
+    'Post'
+  );
+
+  function syncReplyBanner() {
+    if (!replyTo) {
+      replyBanner.style.display = 'none';
+      replyBanner.innerHTML = '';
+      return;
+    }
+    replyBanner.style.display = 'flex';
+    replyBanner.innerHTML = '';
+    replyBanner.append(
+      h('span', {}, `Replying to @${replyTo.username}`),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'icon-btn',
+          onClick: () => {
+            replyTo = null;
+            syncReplyBanner();
+          },
+        },
+        icons.close(14)
+      )
+    );
+  }
+
+  const emojiRow = !post.comments_disabled
+    ? h(
+        'div',
+        { style: { display: 'flex', justifyContent: 'space-between', marginBottom: '8px' } },
+        ...['❤️', '🙌', '🔥', '👏', '😍', '🤩', '🎉'].map((em) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              style: { fontSize: '19px', padding: '2px 6px' },
+              onClick: () => {
+                input.value = `${input.value}${em}`;
+                input.focus();
+              },
+            },
+            em
+          )
+        )
+      )
+    : null;
 
   const form = h(
-    'form',
-    {
-      style: { display: 'flex', gap: '8px' },
-      onSubmit: async (e) => {
-        e.preventDefault();
-        const text = input.value.trim();
-        if (!text) return;
-        submitBtn.disabled = true;
-        try {
-          const data = await api.post(`/api/posts/${post.id}/comments`, { text });
-          input.value = '';
-          post.comments_count = data.comments_count;
-          if (onCountChange) onCountChange(data.comments_count);
-          await loadComments();
-        } catch (err) {
-          showToast(err.message, true);
-        } finally {
-          submitBtn.disabled = false;
-        }
+    'div',
+    { style: { width: '100%' } },
+    emojiRow,
+    replyBanner,
+    h(
+      'form',
+      {
+        style: { display: 'flex', gap: '8px' },
+        onSubmit: async (e) => {
+          e.preventDefault();
+          if (post.comments_disabled) return;
+          const text = input.value.trim();
+          if (!text) return;
+          submitBtn.disabled = true;
+          try {
+            const payload = replyTo ? { text, parent_id: replyTo.id } : { text };
+            const data = await api.post(`/api/posts/${post.id}/comments`, payload);
+            input.value = '';
+            replyTo = null;
+            syncReplyBanner();
+            post.comments_count = data.comments_count;
+            if (onCountChange) onCountChange(data.comments_count);
+            await loadComments();
+          } catch (err) {
+            showToast(err.message, true);
+          } finally {
+            submitBtn.disabled = Boolean(post.comments_disabled);
+          }
+        },
       },
-    },
-    input,
-    submitBtn
+      input,
+      submitBtn
+    )
   );
 
   createModalShell('Comments', listWrap, form);
+
+  function renderCommentRow(c, isReply = false) {
+    const canDelete = store.user && (c.user_id === store.user.id || post.user_id === store.user.id);
+    const isOwner = store.user && post.user_id === store.user.id;
+    return h(
+      'div',
+      { className: 'user-row', style: { alignItems: 'flex-start', paddingLeft: isReply ? '38px' : '0' } },
+      h(
+        'div',
+        { className: 'user-row-left', style: { alignItems: 'flex-start' } },
+        h(
+          'button',
+          {
+            type: 'button',
+            onClick: () => {
+              closeModal();
+              openProfile(c.username);
+            },
+          },
+          renderAvatar(c.avatar_url, isReply ? 26 : 32)
+        ),
+        h(
+          'div',
+          { style: { minWidth: 0, flex: 1 } },
+          c.is_pinned ? h('div', { style: { fontSize: '10.5px', fontWeight: 700, color: 'var(--accent)', marginBottom: '2px' } }, '📌 Pinned') : null,
+          h(
+            'div',
+            {},
+            h(
+              'button',
+              {
+                type: 'button',
+                style: { fontWeight: 700, marginRight: '6px' },
+                onClick: () => {
+                  closeModal();
+                  openProfile(c.username);
+                },
+              },
+              c.username,
+              c.is_verified ? renderVerifiedBadge() : null
+            ),
+            h('span', { style: { wordBreak: 'break-word' } }, c.text)
+          ),
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px' } },
+            h('span', { className: 'post-time', style: { marginTop: 0 } }, formatRelativeTime(c.created_at)),
+            c.likes_count > 0 ? h('span', { className: 'post-time', style: { marginTop: 0 } }, `${c.likes_count} ${c.likes_count === 1 ? 'like' : 'likes'}`) : null,
+            !post.comments_disabled && !isReply
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'post-time',
+                    style: { marginTop: 0, fontWeight: 700 },
+                    onClick: () => {
+                      replyTo = { id: c.id, username: c.username };
+                      syncReplyBanner();
+                      input.focus();
+                    },
+                  },
+                  'Reply'
+                )
+              : null,
+            isOwner && !isReply
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'post-time',
+                    style: { marginTop: 0, fontWeight: 700 },
+                    onClick: async () => {
+                      if (c.is_pinned) await api.del(`/api/comments/${c.id}/pin`);
+                      else await api.post(`/api/comments/${c.id}/pin`);
+                      await loadComments();
+                    },
+                  },
+                  c.is_pinned ? 'Unpin' : 'Pin'
+                )
+              : null
+          )
+        )
+      ),
+      h(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: '4px' } },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            style: { color: c.is_liked ? 'var(--heart)' : 'var(--text-secondary)' },
+            title: 'Like comment',
+            onClick: async () => {
+              try {
+                if (c.is_liked) await api.del(`/api/comments/${c.id}/like`);
+                else await api.post(`/api/comments/${c.id}/like`);
+                await loadComments();
+              } catch (err) {
+                showToast(err.message, true);
+              }
+            },
+          },
+          icons.heart(Boolean(c.is_liked), 15)
+        ),
+        canDelete
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'icon-btn',
+                title: 'Delete comment',
+                onClick: async () => {
+                  try {
+                    const res = await api.del(`/api/comments/${c.id}`);
+                    post.comments_count = res.comments_count;
+                    if (onCountChange) onCountChange(res.comments_count);
+                    await loadComments();
+                  } catch (err) {
+                    showToast(err.message, true);
+                  }
+                },
+              },
+              icons.trash(15)
+            )
+          : null
+      )
+    );
+  }
 
   async function loadComments() {
     try {
@@ -104,77 +304,26 @@ export async function openCommentsModal(post, { onCountChange } = {}) {
       listWrap.innerHTML = '';
       if (!data.comments.length) {
         listWrap.appendChild(
-          h('div', { className: 'empty-state' }, 'No comments yet. Be the first to reply!')
+          h('div', { className: 'empty-state' }, post.comments_disabled ? 'Comments are turned off.' : 'No comments yet. Be the first to reply!')
         );
         return;
       }
 
+      const parents = data.comments.filter((c) => !c.parent_id);
+      const repliesMap = new Map();
       for (const c of data.comments) {
-        const canDelete = store.user && (c.user_id === store.user.id || post.user_id === store.user.id);
-        const row = h(
-          'div',
-          { className: 'user-row', style: { alignItems: 'flex-start' } },
-          h(
-            'div',
-            { className: 'user-row-left', style: { alignItems: 'flex-start' } },
-            h(
-              'button',
-              {
-                type: 'button',
-                onClick: () => {
-                  closeModal();
-                  openProfile(c.username);
-                },
-              },
-              renderAvatar(c.avatar_url, 32)
-            ),
-            h(
-              'div',
-              { style: { minWidth: 0, flex: 1 } },
-              h(
-                'div',
-                {},
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    style: { fontWeight: 700, marginRight: '6px' },
-                    onClick: () => {
-                      closeModal();
-                      openProfile(c.username);
-                    },
-                  },
-                  c.username,
-                  c.is_verified ? renderVerifiedBadge() : null
-                ),
-                h('span', { style: { wordBreak: 'break-word' } }, c.text)
-              ),
-              h('div', { className: 'post-time' }, formatRelativeTime(c.created_at))
-            )
-          ),
-          canDelete
-            ? h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'icon-btn',
-                  title: 'Delete comment',
-                  onClick: async () => {
-                    try {
-                      const res = await api.del(`/api/comments/${c.id}`);
-                      post.comments_count = res.comments_count;
-                      if (onCountChange) onCountChange(res.comments_count);
-                      await loadComments();
-                    } catch (err) {
-                      showToast(err.message, true);
-                    }
-                  },
-                },
-                icons.trash(16)
-              )
-            : null
-        );
-        listWrap.appendChild(row);
+        if (c.parent_id) {
+          const arr = repliesMap.get(c.parent_id) || [];
+          arr.push(c);
+          repliesMap.set(c.parent_id, arr);
+        }
+      }
+
+      for (const p of parents) {
+        listWrap.appendChild(renderCommentRow(p, false));
+        for (const r of repliesMap.get(p.id) || []) {
+          listWrap.appendChild(renderCommentRow(r, true));
+        }
       }
     } catch (err) {
       listWrap.innerHTML = '';
@@ -193,6 +342,68 @@ export async function openSharePostModal(post) {
     maxLength: 500,
     style: { marginBottom: '10px' },
   });
+  const shareStoryBtn =
+    post.media_type === 'image'
+      ? h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-secondary btn-full',
+            style: { marginBottom: '10px', justifyContent: 'center' },
+            onClick: async () => {
+              shareStoryBtn.disabled = true;
+              shareStoryBtn.textContent = 'Posting to Story...';
+              try {
+                const imgRes = await fetch(resolveUrl(post.media_url));
+                const rawBlob = await imgRes.blob();
+                const bmp = await createImageBitmap(rawBlob);
+                const canvas = document.createElement('canvas');
+                canvas.width = 720;
+                canvas.height = 1280;
+                const c = canvas.getContext('2d');
+                const grad = c.createLinearGradient(0, 0, 720, 1280);
+                grad.addColorStop(0, '#1f1135');
+                grad.addColorStop(1, '#0d1b2a');
+                c.fillStyle = grad;
+                c.fillRect(0, 0, 720, 1280);
+                const scale = Math.min(600 / bmp.width, 820 / bmp.height);
+                const dw = bmp.width * scale;
+                const dh = bmp.height * scale;
+                const dx = (720 - dw) / 2;
+                const dy = (1280 - dh) / 2 - 20;
+                c.save();
+                c.beginPath();
+                c.roundRect(dx, dy, dw, dh, 24);
+                c.clip();
+                c.drawImage(bmp, dx, dy, dw, dh);
+                c.restore();
+                c.fillStyle = 'rgba(0,0,0,0.68)';
+                c.beginPath();
+                c.roundRect(dx + 16, dy + 16, 260, 40, 20);
+                c.fill();
+                c.fillStyle = '#fff';
+                c.font = 'bold 20px system-ui, sans-serif';
+                c.fillText(`@${post.author?.username || 'pixgram'}`, dx + 32, dy + 43);
+
+                const storyBlob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
+                const fd = new FormData();
+                fd.append('media', new File([storyBlob], 'share_story.jpg', { type: 'image/jpeg' }));
+                fd.append('caption_text', `Shared post by @${post.author?.username || 'pixgram'}`);
+                await api.upload('/api/stories', 'POST', fd);
+                closeModal();
+                showToast('Added post to your Story!');
+              } catch (err) {
+                showToast(err.message || 'Could not share to story', true);
+                shareStoryBtn.disabled = false;
+                shareStoryBtn.textContent = 'Add Post to Your Story';
+              }
+            },
+          },
+          icons.plusSquare(16),
+          'Add Post to Your Story'
+        )
+      : null;
+
   const searchInput = h('input', {
     type: 'search',
     className: 'input',
@@ -201,8 +412,8 @@ export async function openSharePostModal(post) {
   });
   const usersList = h('div', {}, h('p', { className: 'user-row-sub' }, 'Loading users...'));
 
-  const body = h('div', {}, noteInput, searchInput, usersList);
-  createModalShell('Share to Direct Message', body);
+  const body = h('div', {}, shareStoryBtn, noteInput, searchInput, usersList);
+  createModalShell('Share Post', body);
 
   async function searchUsers(q) {
     try {
@@ -492,6 +703,77 @@ export function openPostMenuModal(post, { onEdited, onDeleted } = {}) {
         {
           type: 'button',
           className: 'btn btn-secondary btn-full',
+          onClick: async () => {
+            const res = await api.put(`/api/posts/${post.id}`, { is_pinned: !post.is_pinned });
+            post.is_pinned = res.post.is_pinned;
+            closeModal();
+            showToast(post.is_pinned ? 'Pinned to your profile' : 'Unpinned from profile');
+            if (onEdited) onEdited(res.post);
+          },
+        },
+        icons.pin(16),
+        post.is_pinned ? 'Unpin from Profile' : 'Pin to Your Profile'
+      )
+    );
+    list.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-secondary btn-full',
+          onClick: async () => {
+            await api.put(`/api/posts/${post.id}`, { is_archived: !post.is_archived });
+            closeModal();
+            showToast(post.is_archived ? 'Restored to profile' : 'Moved to Archive');
+            if (onDeleted) onDeleted(post.id);
+          },
+        },
+        icons.archive(16),
+        post.is_archived ? 'Show on Profile' : 'Archive Post'
+      )
+    );
+    list.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-secondary btn-full',
+          onClick: async () => {
+            const res = await api.put(`/api/posts/${post.id}`, { comments_disabled: !post.comments_disabled });
+            post.comments_disabled = res.post.comments_disabled;
+            closeModal();
+            showToast(post.comments_disabled ? 'Commenting turned off' : 'Commenting turned on');
+            if (onEdited) onEdited(res.post);
+          },
+        },
+        icons.comment(16),
+        post.comments_disabled ? 'Turn On Commenting' : 'Turn Off Commenting'
+      )
+    );
+    list.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-secondary btn-full',
+          onClick: async () => {
+            const res = await api.put(`/api/posts/${post.id}`, { hide_likes: !post.hide_likes });
+            post.hide_likes = res.post.hide_likes;
+            closeModal();
+            showToast(post.hide_likes ? 'Like count hidden' : 'Like count visible');
+            if (onEdited) onEdited(res.post);
+          },
+        },
+        icons.heart(false, 16),
+        post.hide_likes ? 'Unhide Like Count' : 'Hide Like Count'
+      )
+    );
+    list.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-secondary btn-full',
           onClick: () => openEditPostModal(post, { onUpdated: onEdited }),
         },
         icons.edit(16),
@@ -519,7 +801,38 @@ export function openPostMenuModal(post, { onEdited, onDeleted } = {}) {
         'Delete Post'
       )
     );
+  } else if (store.user && post.author?.username) {
+    list.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-danger btn-full',
+          onClick: async () => {
+            await api.post(`/api/users/${encodeURIComponent(post.author.username)}/block`);
+            closeModal();
+            showToast(`Blocked @${post.author.username}`);
+            if (onDeleted) onDeleted(post.id);
+          },
+        },
+        icons.block(16),
+        `Block @${post.author.username}`
+      )
+    );
   }
+
+  list.appendChild(
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-secondary btn-full',
+        onClick: () => openSaveToCollectionModal(post),
+      },
+      icons.bookmark(false, 16),
+      'Save to Collection'
+    )
+  );
 
   list.appendChild(
     h(
@@ -709,6 +1022,71 @@ export function openMainMenuModal({ onPrivacyChanged } = {}) {
         className: 'menu-item-btn',
         onClick: () => {
           closeModal();
+          openInsightsModal();
+        },
+      },
+      h('span', { className: 'menu-item-left' }, icons.chart(20), 'Insights & Views'),
+      icons.chevronRight(16)
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'menu-item-btn',
+        onClick: () => {
+          closeModal();
+          openArchiveModal({ onRestore: onPrivacyChanged });
+        },
+      },
+      h('span', { className: 'menu-item-left' }, icons.archive(20), 'Archive (Posts & Stories)'),
+      icons.chevronRight(16)
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'menu-item-btn',
+        onClick: () => {
+          closeModal();
+          openCloseFriendsModal();
+        },
+      },
+      h('span', { className: 'menu-item-left' }, icons.star(false, 20), 'Close Friends ★'),
+      icons.chevronRight(16)
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'menu-item-btn',
+        onClick: () => {
+          closeModal();
+          openQrProfileModal(me);
+        },
+      },
+      h('span', { className: 'menu-item-left' }, icons.qr(20), 'My QR Code'),
+      icons.chevronRight(16)
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'menu-item-btn',
+        onClick: () => {
+          closeModal();
+          openBlockedUsersModal();
+        },
+      },
+      h('span', { className: 'menu-item-left' }, icons.block(20), 'Blocked Accounts'),
+      icons.chevronRight(16)
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'menu-item-btn',
+        onClick: () => {
+          closeModal();
           navigate('/ai');
         },
       },
@@ -738,7 +1116,7 @@ export function openMainMenuModal({ onPrivacyChanged } = {}) {
           navigate('/messages');
         },
       },
-      h('span', { className: 'menu-item-left' }, icons.videoCall(20), 'Messages, Private Chat & Calls'),
+      h('span', { className: 'menu-item-left' }, icons.videoCall(20), 'Messages, Groups, Vanish & Calls'),
       icons.chevronRight(16)
     ),
     h(
@@ -773,11 +1151,11 @@ export function openMainMenuModal({ onPrivacyChanged } = {}) {
       ? h(
           'a',
           {
-            href: resolveUrl('/PixGram-v5.apk'),
-            download: 'PixGram-v5.apk',
+            href: resolveUrl('/PixGram-v6.apk'),
+            download: 'PixGram-v6.apk',
             className: 'menu-item-btn',
           },
-          h('span', { className: 'menu-item-left' }, icons.download(20), 'Download Android APK (v5)'),
+          h('span', { className: 'menu-item-left' }, icons.download(20), 'Download Android APK (v6 Full Pack)'),
           icons.chevronRight(16)
         )
       : null,

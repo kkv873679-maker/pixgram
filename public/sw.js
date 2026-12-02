@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pixgram-shell-v7';
+const CACHE_NAME = 'pixgram-shell-v8';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -11,6 +11,8 @@ const SHELL_ASSETS = [
   '/js/state.js',
   '/js/utils.js',
   '/js/icons.js',
+  '/js/components/cameraStudio.js',
+  '/js/components/instaExtras.js',
   '/js/components/postCard.js',
   '/js/components/modals.js',
   '/js/components/musicPicker.js',
@@ -58,6 +60,7 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/uploads/') ||
+    url.pathname.startsWith('/apk-assets/') ||
     request.headers.has('range')
   ) {
     return;

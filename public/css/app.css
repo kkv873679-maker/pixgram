@@ -2449,3 +2449,279 @@ img, video {
   text-overflow: ellipsis;
 }
 
+/* Full Instagram Pack Additions */
+.avatar-ring.close-friend {
+  background: linear-gradient(135deg, #1ed760, #00c853);
+}
+
+.close-friend-pill.active {
+  background: #1ed760 !important;
+  border-color: #1ed760 !important;
+  color: #000 !important;
+}
+
+.close-friend-badge {
+  background: #1ed760;
+  color: #000;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.avatar-online-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.online-dot {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 2px solid var(--surface);
+}
+
+.ptr-indicator {
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: height 0.2s ease, opacity 0.2s ease;
+  opacity: 0;
+}
+
+.ptr-indicator.visible {
+  height: 36px;
+  opacity: 1;
+}
+
+.pin-tag {
+  margin-left: 6px;
+  font-size: 12px;
+}
+
+.tag-badge-pill {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 4;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tagged-popup {
+  position: absolute;
+  bottom: 44px;
+  left: 10px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+}
+
+.tagged-chip {
+  background: rgba(0, 0, 0, 0.84);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+/* Camera & Photo Studio */
+.camera-shutter-btn {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: #fff;
+  border: 5px solid rgba(255, 255, 255, 0.35);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.camera-shutter-btn:active {
+  transform: scale(0.92);
+}
+
+.camera-shutter-btn.video-mode {
+  background: #ed4956;
+}
+
+.camera-shutter-btn.recording {
+  border-radius: 16px;
+  transform: scale(0.85);
+}
+
+.studio-canvas-wrap {
+  background: #0b0b0f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-height: 52dvh;
+  overflow: hidden;
+}
+
+.studio-canvas {
+  max-width: 100%;
+  max-height: 52dvh;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.studio-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+}
+
+.studio-swatch.active {
+  transform: scale(1.18);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px #fff;
+}
+
+/* Interactive Story Poll Sticker */
+.story-poll-sticker {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: 130px;
+  z-index: 6;
+  background: rgba(255, 255, 255, 0.94);
+  color: #111;
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.story-poll-q {
+  font-weight: 800;
+  font-size: 14px;
+  text-align: center;
+  margin-bottom: 10px;
+}
+
+.story-poll-opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.story-poll-btn {
+  position: relative;
+  overflow: hidden;
+  padding: 10px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: #f3f4f6;
+  color: #111;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.story-poll-btn.selected {
+  border-color: #0095f6;
+  color: #005ea8;
+}
+
+.story-poll-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(0, 149, 246, 0.22);
+  transition: width 0.25s ease;
+}
+
+/* QR Code & Insights */
+.qr-card {
+  padding: 24px;
+  border-radius: 18px;
+  display: flex;
+  justify-content: center;
+}
+
+.qr-inner {
+  background: #fff;
+  padding: 18px;
+  border-radius: 16px;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.insight-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+
+/* DM Quoted Reply, Actions & Chat Themes */
+.dm-reply-quote {
+  font-size: 12px;
+  padding: 5px 9px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-elevated);
+  border-radius: 8px;
+  margin-bottom: 3px;
+  opacity: 0.9;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dm-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.72;
+}
+
+.dm-bubble-wrap:hover .dm-msg-actions {
+  opacity: 1;
+}
+
+.dm-messages-scroll.dm-theme-love {
+  background: linear-gradient(180deg, rgba(253, 29, 29, 0.08), rgba(219, 39, 119, 0.12));
+}
+
+.dm-messages-scroll.dm-theme-midnight {
+  background: linear-gradient(180deg, #0b1021, #141e30);
+  color: #fff;
+}
+
+.dm-messages-scroll.dm-theme-ocean {
+  background: linear-gradient(180deg, rgba(6, 182, 212, 0.12), rgba(37, 99, 235, 0.14));
+}
+
+.dm-messages-scroll.dm-theme-sunset {
+  background: linear-gradient(180deg, rgba(249, 115, 22, 0.12), rgba(168, 85, 247, 0.14));
+}
+
+

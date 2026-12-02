@@ -3,6 +3,7 @@ import { icons } from '../icons.js';
 import { store } from '../state.js';
 import { h, renderAvatar, showToast } from '../utils.js';
 import { closeModal, createModalShell } from './modals.js';
+import { openCameraCaptureModal, openPhotoStudioModal } from './cameraStudio.js';
 import {
   appendMusicToFormData,
   createMusicPickerField,
@@ -15,6 +16,8 @@ export function openCreateStoryModal({ onCreated } = {}) {
   let selectedFile = null;
   let previewUrl = null;
   let selectedMusic = null;
+  let audience = 'all';
+  let pollEnabled = false;
 
   const previewStage = h(
     'div',
@@ -43,6 +46,33 @@ export function openCreateStoryModal({ onCreated } = {}) {
           renderStoryStage();
         },
       });
+
+    if (!selectedFile.type.startsWith('video/') && selectedFile.type !== 'image/gif') {
+      previewStage.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'preview-music-btn',
+            style: { right: 'auto', left: '10px' },
+            onClick: (e) => {
+              e.stopPropagation();
+              openPhotoStudioModal({
+                file: selectedFile,
+                onDone: (editedFile) => {
+                  if (previewUrl) URL.revokeObjectURL(previewUrl);
+                  selectedFile = editedFile;
+                  previewUrl = URL.createObjectURL(editedFile);
+                  renderStoryStage();
+                },
+              });
+            },
+          },
+          icons.brush(14),
+          'Draw / Stickers'
+        )
+      );
+    }
 
     previewStage.appendChild(
       h(
@@ -105,6 +135,28 @@ export function openCreateStoryModal({ onCreated } = {}) {
     },
   });
 
+  const pollQInput = h('input', { type: 'text', className: 'input', placeholder: 'Poll question...', maxLength: 100 });
+  const pollAInput = h('input', { type: 'text', className: 'input', placeholder: 'Option 1', value: 'Yes', maxLength: 40 });
+  const pollBInput = h('input', { type: 'text', className: 'input', placeholder: 'Option 2', value: 'No', maxLength: 40 });
+  const pollBox = h(
+    'div',
+    { className: 'music-selected-bar', style: { display: 'none', flexDirection: 'column', alignItems: 'stretch', marginBottom: '10px' } },
+    pollQInput,
+    h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' } }, pollAInput, pollBInput)
+  );
+
+  const audienceAllBtn = h('button', { type: 'button', className: 'pill-tab active', onClick: () => { audience = 'all'; audienceAllBtn.classList.add('active'); audienceCfBtn.classList.remove('active', 'close-friend-pill'); } }, 'Everyone');
+  const audienceCfBtn = h('button', { type: 'button', className: 'pill-tab', onClick: () => { audience = 'close_friends'; audienceCfBtn.classList.add('active', 'close-friend-pill'); audienceAllBtn.classList.remove('active'); } }, '★ Close Friends');
+  const pollToggleBtn = h('button', {
+    type: 'button',
+    className: 'pill-tab',
+    onClick: () => {
+      pollEnabled = !pollEnabled;
+      pollToggleBtn.classList.toggle('active', pollEnabled);
+      pollBox.style.display = pollEnabled ? 'flex' : 'none';
+    },
+  }, '+ Poll');
+
   const submitBtn = h('button', { type: 'submit', className: 'btn btn-primary btn-full' }, 'Share to Your Story');
 
   const form = h(
@@ -122,11 +174,22 @@ export function openCreateStoryModal({ onCreated } = {}) {
           const fd = new FormData();
           fd.append('media', selectedFile);
           fd.append('caption_text', captionInput.value.trim());
+          fd.append('audience', audience);
+          if (pollEnabled && pollQInput.value.trim()) {
+            fd.append(
+              'sticker_json',
+              JSON.stringify({
+                type: 'poll',
+                question: pollQInput.value.trim(),
+                options: [pollAInput.value.trim() || 'Yes', pollBInput.value.trim() || 'No'],
+              })
+            );
+          }
           appendMusicToFormData(fd, selectedMusic);
           await api.upload('/api/stories', 'POST', fd);
           if (previewUrl) URL.revokeObjectURL(previewUrl);
           closeModal();
-          showToast('Added to your story!');
+          showToast(audience === 'close_friends' ? 'Shared to Close Friends ★' : 'Added to your story!');
           if (onCreated) onCreated();
         } catch (err) {
           showToast(err.message, true);
@@ -137,6 +200,32 @@ export function openCreateStoryModal({ onCreated } = {}) {
     },
     fileInput,
     previewStage,
+    h(
+      'div',
+      { style: { display: 'flex', gap: '8px', marginBottom: '10px', flexWrap: 'wrap' } },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm',
+          onClick: () =>
+            openCameraCaptureModal({
+              onCaptured: (camFile) => {
+                if (previewUrl) URL.revokeObjectURL(previewUrl);
+                selectedFile = camFile;
+                previewUrl = URL.createObjectURL(camFile);
+                renderStoryStage();
+              },
+            }),
+        },
+        icons.camera(15),
+        'Camera'
+      ),
+      audienceAllBtn,
+      audienceCfBtn,
+      pollToggleBtn
+    ),
+    pollBox,
     musicField.el,
     h('div', { className: 'field-group' }, captionInput),
     submitBtn
@@ -165,6 +254,7 @@ export function createStoriesTray({ onStoryChange } = {}) {
           renderAvatar(store.user.avatar_url, 60, {
             ring: Boolean(myGroup),
             seen: myGroup ? !myGroup.has_unseen : false,
+            closeFriend: Boolean(myGroup?.has_close_friends),
           }),
           h(
             'button',
@@ -227,6 +317,7 @@ export function createStoriesTray({ onStoryChange } = {}) {
             renderAvatar(group.user.avatar_url, 60, {
               ring: true,
               seen: !group.has_unseen,
+              closeFriend: Boolean(group.has_close_friends),
             }),
             h(
               'span',
