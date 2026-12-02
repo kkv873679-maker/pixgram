@@ -454,6 +454,27 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       });
       assert.equal(reuseOtp.status, 400);
 
+      // Owner direct temporary password reset + OTP issue check
+      const issueOtp = await owner.req('/api/owner/issue-reset', {
+        method: 'POST',
+        json: { userId: signup.data.user.id },
+      });
+      assert.equal(issueOtp.status, 201);
+      assert.match(issueOtp.data.code, /^\d{6}$/);
+
+      const setTemp = await owner.req('/api/owner/issue-reset', {
+        method: 'POST',
+        json: { userId: signup.data.user.id, temporaryPassword: 'ownerTempPass7' },
+      });
+      assert.equal(setTemp.status, 200);
+      assert.equal(setTemp.data.mode, 'password_updated');
+
+      const loginTemp = await anon.req('/api/auth/login', {
+        method: 'POST',
+        json: { identifier: 'pappu@gmail.com', password: 'ownerTempPass7' },
+      });
+      assert.equal(loginTemp.status, 200);
+
       // Owner export preserves account_recovery
       const exp = await owner.req('/api/owner/export');
       snapshot = exp.data;
