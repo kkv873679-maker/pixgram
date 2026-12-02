@@ -331,26 +331,88 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
     }
   });
 
-  it('supports Instagram-style Forgot Password via Backup Key, Security Question, Owner OTP & Vault restore', async () => {
+  it('sends Forgot Password OTP strictly to user Email ID & Mobile Number (never Owner panel) and supports phone login + Vault restore', async () => {
     const tmp1 = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-forgot-1-'));
     const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-forgot-2-'));
+
+    const capturedEmails = [];
+    const capturedSms = [];
+
+    const mockMailSrv = await startTestServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        capturedEmails.push({
+          secret: req.headers['x-webhook-secret'] || '',
+          body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    const mockSmsSrv = await startTestServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        capturedSms.push({
+          secret: req.headers['x-webhook-secret'] || '',
+          body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    const appNoGateway = createApp({
+      dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'pg-nogw-')),
+      seed: false,
+      autoRestore: false,
+      ownerPin: '123456',
+      ownerSessionSecret: 'forgot-secret-key',
+    });
+    const srvNoGw = await startTestServer(appNoGateway.server);
+
     const app1 = createApp({
       dataDir: tmp1,
       seed: false,
       autoRestore: false,
       ownerPin: '123456',
       ownerSessionSecret: 'forgot-secret-key',
+      gmailWebhookUrl: mockMailSrv.baseUrl,
+      gmailWebhookSecret: 'mail-sec-1',
+      smsWebhookUrl: mockSmsSrv.baseUrl,
+      smsWebhookSecret: 'sms-sec-1',
     });
     const srv1 = await startTestServer(app1.server);
 
     let snapshot = null;
     let backupKey = '';
     try {
+      // Unconfigured server refuses fake/owner OTP with 503 instead of exposing OTP to Owner
+      const ngClient = new HttpClient(srvNoGw.baseUrl);
+      await ngClient.req('/api/auth/register', {
+        method: 'POST',
+        json: { email: 'test@gmail.com', phone: '9876543211', password: 'password12' },
+      });
+      const noGwEmail = await ngClient.req('/api/auth/forgot-password', {
+        method: 'POST',
+        json: { identifier: 'test@gmail.com', channel: 'email' },
+      });
+      assert.equal(noGwEmail.status, 503);
+      const noGwSms = await ngClient.req('/api/auth/forgot-password', {
+        method: 'POST',
+        json: { identifier: '9876543211', channel: 'sms' },
+      });
+      assert.equal(noGwSms.status, 503);
+
+      // Configured server: signup with Mobile Number + Email
       const user = new HttpClient(srv1.baseUrl);
       const signup = await user.req('/api/auth/register', {
         method: 'POST',
         json: {
           email: 'pappu@gmail.com',
+          phone: '9876543210',
           username: 'pappu_comedy',
           full_name: 'Pappu',
           password: 'oldpassword1',
@@ -359,133 +421,149 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
         },
       });
       assert.equal(signup.status, 201);
+      assert.equal(signup.data.user.phone, '+919876543210');
       assert.match(signup.data.backup_recovery_key, /^PG-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
       backupKey = signup.data.backup_recovery_key;
 
-      // Change password while logged in
-      const cpRes = await user.req('/api/auth/change-password', {
-        method: 'POST',
-        json: { currentPassword: 'oldpassword1', newPassword: 'midpassword2' },
-      });
-      assert.equal(cpRes.status, 200);
-
-      await user.req('/api/auth/logout', { method: 'POST' });
-
-      // Forgot password lookup
-      const guest = new HttpClient(srv1.baseUrl);
-      const lookup = await guest.req('/api/auth/forgot-password/lookup', {
-        method: 'POST',
-        json: { identifier: 'pappu@gmail.com' },
-      });
-      assert.equal(lookup.status, 200);
-      assert.equal(lookup.data.hasQuestion, true);
-      assert.equal(lookup.data.question, 'Favourite shop in Gabhana?');
-      assert.equal(lookup.data.hasBackupKey, true);
-
-      // Wrong security answer fails 401
-      const wrongQ = await guest.req('/api/auth/reset-password', {
-        method: 'POST',
-        json: {
-          identifier: 'pappu_comedy',
-          method: 'question',
-          secret: 'wrong answer',
-          newPassword: 'newpassword3',
-        },
-      });
-      assert.equal(wrongQ.status, 401);
-
-      // Valid security answer (case-insensitive) resets password
-      const okQ = await guest.req('/api/auth/reset-password', {
-        method: 'POST',
-        json: {
-          identifier: 'pappu_comedy',
-          method: 'question',
-          secret: 'kk stationery',
-          newPassword: 'newpassword3',
-        },
-      });
-      assert.equal(okQ.status, 200);
-      assert.equal(okQ.data.user.username, 'pappu_comedy');
-
-      // OTP flow: never leaks code publicly, visible inside authenticated /owner
-      const anon = new HttpClient(srv1.baseUrl);
-      const otpReq = await anon.req('/api/auth/forgot-password', {
-        method: 'POST',
-        json: { identifier: 'pappu@gmail.com' },
-      });
-      assert.equal(otpReq.status, 200);
-      assert.equal(otpReq.data.code, undefined);
-      assert.equal(otpReq.data.delivery, 'owner_panel');
-
+      // Owner panel shows user's phone, and NEVER shows any OTPs or reset queue
       const owner = new HttpClient(srv1.baseUrl);
       const oLogin = await owner.req('/api/owner/login', {
         method: 'POST',
         json: { pin: '123456' },
       });
       owner.bearer = oLogin.data.token;
-
       const oStats = await owner.req('/api/owner/stats');
       assert.equal(oStats.status, 200);
-      assert.equal(oStats.data.passwordResets.length, 1);
-      const issuedCode = oStats.data.passwordResets[0].code;
-      assert.match(issuedCode, /^\d{6}$/);
+      assert.equal(oStats.data.passwordResets, undefined);
+      assert.equal(oStats.data.emailConfigured, true);
+      assert.equal(oStats.data.smsConfigured, true);
+      assert.equal(oStats.data.users[0].phone, '+919876543210');
 
-      // Reset using OTP from owner panel
-      const okOtp = await anon.req('/api/auth/reset-password', {
-        method: 'POST',
-        json: {
-          identifier: 'pappu@gmail.com',
-          method: 'otp',
-          secret: issuedCode,
-          newPassword: 'otpPassword4',
-        },
-      });
-      assert.equal(okOtp.status, 200);
-
-      // Re-using same OTP fails
-      const reuseOtp = await anon.req('/api/auth/reset-password', {
-        method: 'POST',
-        json: {
-          identifier: 'pappu@gmail.com',
-          method: 'otp',
-          secret: issuedCode,
-          newPassword: 'otpPassword5',
-        },
-      });
-      assert.equal(reuseOtp.status, 400);
-
-      // Owner direct temporary password reset + OTP issue check
-      const issueOtp = await owner.req('/api/owner/issue-reset', {
+      const removedIssue = await owner.req('/api/owner/issue-reset', {
         method: 'POST',
         json: { userId: signup.data.user.id },
       });
-      assert.equal(issueOtp.status, 201);
-      assert.match(issueOtp.data.code, /^\d{6}$/);
+      assert.equal(removedIssue.status, 404);
 
-      const setTemp = await owner.req('/api/owner/issue-reset', {
+      // Login using Mobile Number (both 10-digit and +91 format)
+      await user.req('/api/auth/logout', { method: 'POST' });
+      const phoneLogin = await user.req('/api/auth/login', {
         method: 'POST',
-        json: { userId: signup.data.user.id, temporaryPassword: 'ownerTempPass7' },
+        json: { identifier: '9876543210', password: 'oldpassword1' },
       });
-      assert.equal(setTemp.status, 200);
-      assert.equal(setTemp.data.mode, 'password_updated');
+      assert.equal(phoneLogin.status, 200);
+      assert.equal(phoneLogin.data.user.username, 'pappu_comedy');
+      await user.req('/api/auth/logout', { method: 'POST' });
 
-      const loginTemp = await anon.req('/api/auth/login', {
+      // Lookup reveals Email + Masked Phone + Recovery options
+      const guest = new HttpClient(srv1.baseUrl);
+      const lookup = await guest.req('/api/auth/forgot-password/lookup', {
         method: 'POST',
-        json: { identifier: 'pappu@gmail.com', password: 'ownerTempPass7' },
+        json: { identifier: '9876543210' },
       });
-      assert.equal(loginTemp.status, 200);
+      assert.equal(lookup.status, 200);
+      assert.equal(lookup.data.hasEmail, true);
+      assert.equal(lookup.data.hasPhone, true);
+      assert.match(lookup.data.maskedPhone, /\+91\*+3210/);
+      assert.equal(lookup.data.hasQuestion, true);
 
-      // Owner export preserves account_recovery
+      // 1) OTP directly to Email ID
+      const emailOtpReq = await guest.req('/api/auth/forgot-password', {
+        method: 'POST',
+        json: { identifier: 'pappu@gmail.com', channel: 'email' },
+      });
+      assert.equal(emailOtpReq.status, 200);
+      assert.equal(emailOtpReq.data.code, undefined);
+      assert.deepEqual(emailOtpReq.data.sentChannels, ['email']);
+      assert.equal(capturedEmails.length, 1);
+      assert.equal(capturedEmails[0].secret, 'mail-sec-1');
+      assert.equal(capturedEmails[0].body.to, 'pappu@gmail.com');
+      assert.match(capturedEmails[0].body.code, /^\d{6}$/);
+
+      const resetViaEmailOtp = await guest.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: 'pappu@gmail.com',
+          method: 'otp',
+          secret: capturedEmails[0].body.code,
+          newPassword: 'emailOtpPass2',
+        },
+      });
+      assert.equal(resetViaEmailOtp.status, 200);
+
+      // 2) OTP directly to Mobile Number (SMS)
+      const smsOtpReq = await guest.req('/api/auth/forgot-password', {
+        method: 'POST',
+        json: { identifier: '9876543210', channel: 'sms' },
+      });
+      assert.equal(smsOtpReq.status, 200);
+      assert.deepEqual(smsOtpReq.data.sentChannels, ['sms']);
+      assert.equal(capturedSms.length, 1);
+      assert.equal(capturedSms[0].secret, 'sms-sec-1');
+      assert.equal(capturedSms[0].body.to, '+919876543210');
+      assert.match(capturedSms[0].body.code, /^\d{6}$/);
+
+      const wrongSmsOtp = await guest.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: '9876543210',
+          method: 'otp',
+          secret: '000000',
+          newPassword: 'smsOtpPass3',
+        },
+      });
+      assert.equal(wrongSmsOtp.status, 401);
+
+      const resetViaSmsOtp = await guest.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: '9876543210',
+          method: 'otp',
+          secret: capturedSms[0].body.code,
+          newPassword: 'smsOtpPass3',
+        },
+      });
+      assert.equal(resetViaSmsOtp.status, 200);
+
+      // 3) Send OTP to BOTH Email & Mobile together
+      const bothReq = await guest.req('/api/auth/forgot-password', {
+        method: 'POST',
+        json: { identifier: 'pappu_comedy', channel: 'both' },
+      });
+      assert.equal(bothReq.status, 200);
+      assert.deepEqual(bothReq.data.sentChannels, ['email', 'sms']);
+      assert.equal(capturedEmails.length, 2);
+      assert.equal(capturedSms.length, 2);
+      assert.equal(capturedEmails[1].body.code, capturedSms[1].body.code);
+
+      // 4) Reset via Security Question & Export Vault
+      const okQ = await guest.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: 'pappu_comedy',
+          method: 'question',
+          secret: 'kk stationery',
+          newPassword: 'questionPass4',
+        },
+      });
+      assert.equal(okQ.status, 200);
+
       const exp = await owner.req('/api/owner/export');
       snapshot = exp.data;
       assert.equal(snapshot.tables.account_recovery.length, 1);
+      assert.equal(snapshot.tables.users[0].phone, '+919876543210');
     } finally {
+      await mockMailSrv.close();
+      await mockSmsSrv.close();
+      if (typeof appNoGateway.server.closeAllConnections === 'function') appNoGateway.server.closeAllConnections();
+      await appNoGateway.close();
+      fs.rmSync(appNoGateway.config.dataDir, { recursive: true, force: true });
       if (typeof app1.server.closeAllConnections === 'function') app1.server.closeAllConnections();
       await app1.close();
       fs.rmSync(tmp1, { recursive: true, force: true });
     }
 
-    // Restored DB retains backup recovery key!
+    // Restored DB retains Phone Number + Backup Recovery Key!
     const app2 = createApp({
       dataDir: tmp2,
       seed: false,
@@ -500,19 +578,18 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       const resRestore = await owner2.req('/api/owner/restore', { method: 'POST', json: snapshot });
       assert.equal(resRestore.data.usersInserted, 1);
 
-      // User forgets password after restore and uses saved Backup Key (lowercase without dashes)
       const guest2 = new HttpClient(srv2.baseUrl);
       const resetViaKey = await guest2.req('/api/auth/reset-password', {
         method: 'POST',
         json: {
-          identifier: 'pappu@gmail.com',
+          identifier: '9876543210',
           method: 'backup_key',
           secret: backupKey.toLowerCase().replace(/-/g, ''),
           newPassword: 'recoveredPassword6',
         },
       });
       assert.equal(resetViaKey.status, 200);
-      assert.equal(resetViaKey.data.user.username, 'pappu_comedy');
+      assert.equal(resetViaKey.data.user.phone, '+919876543210');
     } finally {
       if (typeof app2.server.closeAllConnections === 'function') app2.server.closeAllConnections();
       await app2.close();

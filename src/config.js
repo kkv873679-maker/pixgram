@@ -42,11 +42,20 @@ function getConfig(overrides = {}) {
     githubRepo: overrides.githubRepo || process.env.PIXGRAM_GITHUB_REPO || 'kkv873679-maker/pixgram',
     resendApiKey: overrides.resendApiKey !== undefined ? overrides.resendApiKey : (process.env.RESEND_API_KEY || ''),
     brevoApiKey: overrides.brevoApiKey !== undefined ? overrides.brevoApiKey : (process.env.BREVO_API_KEY || ''),
+    gmailWebhookUrl: overrides.gmailWebhookUrl !== undefined ? overrides.gmailWebhookUrl : (process.env.GMAIL_WEBHOOK_URL || ''),
+    gmailWebhookSecret: overrides.gmailWebhookSecret !== undefined ? overrides.gmailWebhookSecret : (process.env.GMAIL_WEBHOOK_SECRET || ''),
     smtpHost: overrides.smtpHost !== undefined ? overrides.smtpHost : (process.env.SMTP_HOST || ''),
     smtpPort: Number(overrides.smtpPort || process.env.SMTP_PORT || 465),
     smtpUser: overrides.smtpUser !== undefined ? overrides.smtpUser : (process.env.SMTP_USER || ''),
     smtpPass: overrides.smtpPass !== undefined ? overrides.smtpPass : (process.env.SMTP_PASS || ''),
-    smtpFrom: overrides.smtpFrom !== undefined ? overrides.smtpFrom : (process.env.SMTP_FROM || ''),
+    smtpFrom: overrides.smtpFrom !== undefined ? overrides.smtpFrom : (process.env.SMTP_FROM || process.env.MAIL_FROM || ''),
+    fast2smsApiKey: overrides.fast2smsApiKey !== undefined ? overrides.fast2smsApiKey : (process.env.FAST2SMS_API_KEY || ''),
+    fast2smsRoute: overrides.fast2smsRoute || process.env.FAST2SMS_ROUTE || 'q',
+    twilioAccountSid: overrides.twilioAccountSid !== undefined ? overrides.twilioAccountSid : (process.env.TWILIO_ACCOUNT_SID || ''),
+    twilioAuthToken: overrides.twilioAuthToken !== undefined ? overrides.twilioAuthToken : (process.env.TWILIO_AUTH_TOKEN || ''),
+    twilioFromNumber: overrides.twilioFromNumber !== undefined ? overrides.twilioFromNumber : (process.env.TWILIO_FROM_NUMBER || ''),
+    smsWebhookUrl: overrides.smsWebhookUrl !== undefined ? overrides.smsWebhookUrl : (process.env.SMS_WEBHOOK_URL || ''),
+    smsWebhookSecret: overrides.smsWebhookSecret !== undefined ? overrides.smsWebhookSecret : (process.env.SMS_WEBHOOK_SECRET || ''),
   };
 }
 

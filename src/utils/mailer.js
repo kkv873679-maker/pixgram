@@ -3,8 +3,38 @@ const tls = require('node:tls');
 
 function hasEmailProvider(config) {
   if (!config) return false;
-  if (config.resendApiKey || config.brevoApiKey) return true;
+  if (config.gmailWebhookUrl || config.brevoApiKey || config.resendApiKey) return true;
   return Boolean(config.smtpHost && config.smtpUser && config.smtpPass);
+}
+
+async function sendViaGmailWebhook(config, to, username, code, subject, text, html) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (config.gmailWebhookSecret) {
+    headers['X-Webhook-Secret'] = String(config.gmailWebhookSecret);
+  }
+  const res = await fetch(config.gmailWebhookUrl, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      secret: config.gmailWebhookSecret || '',
+      to,
+      username,
+      code,
+      subject,
+      text,
+      html,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) {
+    const msg = await res.text().catch(() => '');
+    throw new Error(`Gmail webhook failed (${res.status}): ${msg.slice(0, 140)}`);
+  }
+  const data = await res.json().catch(() => ({ ok: true }));
+  if (data && data.ok === false) {
+    throw new Error(data.error || 'Gmail webhook returned failure');
+  }
+  return { ok: true, provider: 'gmail_webhook' };
 }
 
 async function sendViaResend(config, to, subject, text, html) {
@@ -62,7 +92,7 @@ function sendViaSmtp(config, to, subject, text) {
     let socket = useImplicitTls
       ? tls.connect({ host, port, servername: host })
       : net.connect({ host, port });
-    socket.setTimeout(9000);
+    socket.setTimeout(6000);
 
     let buffer = '';
     const waitQueue = [];
@@ -89,7 +119,7 @@ function sendViaSmtp(config, to, subject, text) {
         }
       });
       sock.on('timeout', () => {
-        sock.destroy(new Error('SMTP timeout'));
+        sock.destroy(new Error('SMTP timeout (Render Free blocks ports 465/587; use GMAIL_WEBHOOK_URL or BREVO_API_KEY)'));
       });
       sock.on('error', (err) => {
         while (waitQueue.length) {
@@ -121,14 +151,14 @@ function sendViaSmtp(config, to, subject, text) {
 
     (async () => {
       await cmd(null, [220]);
-      await cmd(`EHLO pixgram.local`, [250]);
+      await cmd('EHLO pixgram.local', [250]);
       if (!useImplicitTls) {
         await cmd('STARTTLS', [220]);
         socket = tls.connect({ socket, servername: host });
-        socket.setTimeout(9000);
+        socket.setTimeout(6000);
         buffer = '';
         attachListeners(socket);
-        await cmd(`EHLO pixgram.local`, [250]);
+        await cmd('EHLO pixgram.local', [250]);
       }
       await cmd('AUTH LOGIN', [334]);
       await cmd(Buffer.from(user, 'utf8').toString('base64'), [334]);
@@ -165,7 +195,7 @@ function sendViaSmtp(config, to, subject, text) {
 
 async function sendPasswordResetEmail(config, { to, username, code }) {
   if (!hasEmailProvider(config)) {
-    return { sent: false, reason: 'No email provider configured' };
+    throw new Error('Email OTP provider not configured');
   }
 
   const safeUsername = String(username || 'user').replace(/[^a-z0-9._-]/gi, '');
@@ -173,17 +203,20 @@ async function sendPasswordResetEmail(config, { to, username, code }) {
   const text = [
     `Hi @${safeUsername},`,
     '',
-    `Your PixGram password reset code is: ${code}`,
+    `Your PixGram password reset OTP code is: ${code}`,
     '',
-    'This code expires in 15 minutes. If you did not request a password reset, ignore this email.',
+    'Valid for 15 minutes. Do not share this code with anyone.',
   ].join('\n');
-  const html = `<p>Hi <strong>@${safeUsername}</strong>,</p><p>Your PixGram password reset code is:</p><h2 style="letter-spacing:4px;">${code}</h2><p>This code expires in 15 minutes.</p>`;
+  const html = `<div style="font-family:sans-serif;padding:16px;"><h2>PixGram Password Reset</h2><p>Hi <strong>@${safeUsername}</strong>,</p><p>Your 6-digit password reset OTP is:</p><div style="font-size:28px;font-weight:800;letter-spacing:6px;padding:12px 18px;background:#f3f4f6;border-radius:10px;display:inline-block;">${code}</div><p style="color:#666;font-size:13px;margin-top:14px;">Expires in 15 minutes. If you did not request this, ignore this email.</p></div>`;
 
-  if (config.resendApiKey) {
-    return sendViaResend(config, to, subject, text, html);
+  if (config.gmailWebhookUrl) {
+    return sendViaGmailWebhook(config, to, safeUsername, code, subject, text, html);
   }
   if (config.brevoApiKey) {
     return sendViaBrevo(config, to, subject, text, html);
+  }
+  if (config.resendApiKey) {
+    return sendViaResend(config, to, subject, text, html);
   }
   return sendViaSmtp(config, to, subject, text);
 }

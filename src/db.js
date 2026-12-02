@@ -383,6 +383,13 @@ function createDatabase(dbPath) {
   `);
 
   // Safe migrations for existing DBs
+  if (!hasColumn(db, 'users', 'phone')) {
+    db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone)');
+  if (!hasColumn(db, 'password_resets', 'channel')) {
+    db.exec("ALTER TABLE password_resets ADD COLUMN channel TEXT NOT NULL DEFAULT 'email'");
+  }
   if (!hasColumn(db, 'users', 'is_private')) {
     db.exec('ALTER TABLE users ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0');
   }

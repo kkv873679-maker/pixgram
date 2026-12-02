@@ -172,24 +172,31 @@ function restoreVaultSnapshot(db, rawSnapshot) {
       }
     }
 
-    // 2. Users (map existing by username/email so logins and IDs stay intact)
+    // 2. Users (map existing by username/email/phone so logins and IDs stay intact)
     if (Array.isArray(tables.users)) {
       const userCols = getTableColumns(db, 'users');
       const findByIdentity = db.prepare(
-        `SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR (? != '' AND LOWER(email) = LOWER(?)) LIMIT 1`
+        `SELECT id FROM users
+         WHERE LOWER(username) = LOWER(?)
+            OR (? != '' AND LOWER(email) = LOWER(?))
+            OR (? != '' AND phone = ?)
+         LIMIT 1`
       );
       for (const row of tables.users) {
         if (!row || !row.username || !row.password_hash) continue;
         const normalizedRow = {
           ...row,
           email: row.email || `${String(row.username).toLowerCase()}@pixgram.local`,
+          phone: row.phone || '',
           created_at: Number(row.created_at || Date.now()),
         };
         const outcome = insertEntityWithMap(db, 'users', userCols, normalizedRow, userIdMap, () => {
           const existing = findByIdentity.get(
             String(normalizedRow.username),
             String(normalizedRow.email),
-            String(normalizedRow.email)
+            String(normalizedRow.email),
+            String(normalizedRow.phone),
+            String(normalizedRow.phone)
           );
           return existing ? existing.id : null;
         });

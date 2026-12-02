@@ -14,13 +14,15 @@ const {
   isValidUsername,
   normalizeEmail,
   isValidEmail,
+  normalizePhone,
+  isValidPhone,
   isValidPassword,
   sanitizeText,
 } = require('../utils/validate');
 const { getBadgeCounts, getProfileSummary, requireAuth } = require('./helpers');
 const { scheduleVaultSync } = require('../utils/vault');
-const { encryptForOwner } = require('../utils/ownerCrypto');
 const { hasEmailProvider, sendPasswordResetEmail } = require('../utils/mailer');
+const { hasSmsProvider, sendPasswordResetSms } = require('../utils/sms');
 
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -53,12 +55,30 @@ function maskEmail(email) {
   return `${local[0]}${'*'.repeat(Math.min(Math.max(local.length - 1, 2), 5))}@${domain}`;
 }
 
+function maskPhone(phone) {
+  const s = String(phone || '').trim();
+  if (!s) return '';
+  if (s.length <= 4) return s;
+  return `${s.slice(0, 3)}${'*'.repeat(Math.max(s.length - 7, 3))}${s.slice(-4)}`;
+}
+
 function findUserByIdentifier(db, rawIdentifier) {
-  const identifier = String(rawIdentifier || '').trim().toLowerCase().replace(/^@/, '');
+  const raw = String(rawIdentifier || '').trim();
+  const identifier = raw.toLowerCase().replace(/^@/, '');
   if (!identifier) return null;
-  return toPlain(
+  const byMain = toPlain(
     db.prepare('SELECT * FROM users WHERE username = ? OR email = ? LIMIT 1').get(identifier, identifier)
   );
+  if (byMain) return byMain;
+  if (/^[\d+\s()-]{7,18}$/.test(raw)) {
+    const phone = normalizePhone(raw);
+    if (isValidPhone(phone)) {
+      return toPlain(
+        db.prepare("SELECT * FROM users WHERE phone = ? AND phone != '' LIMIT 1").get(phone)
+      );
+    }
+  }
+  return null;
 }
 
 function upsertRecoveryRow(db, userId, updates = {}) {
@@ -130,12 +150,19 @@ async function handleAuthRoutes(ctx) {
   if (method === 'POST' && pathOnly === '/api/auth/register') {
     const body = await readJsonBody(req);
     const email = normalizeEmail(body.email);
+    const phone =
+      body.phone !== undefined && String(body.phone || '').trim() !== ''
+        ? normalizePhone(body.phone)
+        : '';
     const password = String(body.password || '');
     const rawUsername = normalizeUsername(body.username);
     const fullName = sanitizeText(body.full_name, 60);
 
     if (!isValidEmail(email)) {
       throw new HttpError(400, 'Please enter a valid email address (e.g. name@gmail.com).');
+    }
+    if (phone && !isValidPhone(phone)) {
+      throw new HttpError(400, 'Please enter a valid mobile number (e.g. 9876543210 or +919876543210).');
     }
     if (!isValidPassword(password)) {
       throw new HttpError(400, 'Password must be at least 6 characters long.');
@@ -158,6 +185,12 @@ async function handleAuthRoutes(ctx) {
     if (existingEmail) {
       throw new HttpError(409, 'An account with this email already exists. Please log in.');
     }
+    if (phone) {
+      const existingPhone = db.prepare('SELECT id FROM users WHERE phone = ?').get(phone);
+      if (existingPhone) {
+        throw new HttpError(409, 'An account with this mobile number already exists. Please log in.');
+      }
+    }
 
     const passwordHash = hashPassword(password);
     const now = Date.now();
@@ -166,10 +199,10 @@ async function handleAuthRoutes(ctx) {
 
     const info = db
       .prepare(
-        `INSERT INTO users (username, email, password_hash, full_name, bio, avatar_url, website, is_verified, created_at)
-         VALUES (?, ?, ?, ?, '', ?, '', 0, ?)`
+        `INSERT INTO users (username, email, phone, password_hash, full_name, bio, avatar_url, website, is_verified, created_at)
+         VALUES (?, ?, ?, ?, ?, '', ?, '', 0, ?)`
       )
-      .run(username, email, passwordHash, displayName, avatarUrl, now);
+      .run(username, email, phone, passwordHash, displayName, avatarUrl, now);
 
     const userId = Number(info.lastInsertRowid);
     const recoveryQuestion = sanitizeText(body.recovery_question, 120);
@@ -206,18 +239,16 @@ async function handleAuthRoutes(ctx) {
 
   if (method === 'POST' && pathOnly === '/api/auth/login') {
     const body = await readJsonBody(req);
-    const identifier = String(body.identifier || body.email || body.username || '').trim().toLowerCase();
+    const identifier = String(body.identifier || body.email || body.username || body.phone || '').trim();
     const password = String(body.password || '');
 
     if (!identifier || !password) {
-      throw new HttpError(400, 'Email or username and password are required.');
+      throw new HttpError(400, 'Email, mobile number, or username and password are required.');
     }
 
-    const row = toPlain(
-      db.prepare('SELECT * FROM users WHERE username = ? OR email = ?').get(identifier, identifier)
-    );
+    const row = findUserByIdentifier(db, identifier);
     if (!row || !verifyPassword(password, row.password_hash)) {
-      throw new HttpError(401, 'Invalid email/username or password.');
+      throw new HttpError(401, 'Invalid email/mobile/username or password.');
     }
 
     const { token } = createSession(db, row.id, config.sessionTtlMs);
@@ -361,7 +392,7 @@ async function handleAuthRoutes(ctx) {
     const body = await readJsonBody(req);
     const target = findUserByIdentifier(db, body.identifier);
     if (!target) {
-      throw new HttpError(404, 'No account found with that Email or Username.');
+      throw new HttpError(404, 'No account found with that Email, Mobile Number, or Username.');
     }
     const rec = db
       .prepare('SELECT question, answer_hash, backup_key_hash FROM account_recovery WHERE user_id = ?')
@@ -369,11 +400,15 @@ async function handleAuthRoutes(ctx) {
     sendJson(res, 200, {
       ok: true,
       username: target.username,
+      hasEmail: Boolean(target.email && !target.email.endsWith('.local')),
       maskedEmail: maskEmail(target.email),
+      hasPhone: Boolean(target.phone),
+      maskedPhone: maskPhone(target.phone),
       hasQuestion: Boolean(rec?.question && rec?.answer_hash),
       question: rec?.question && rec?.answer_hash ? rec.question : '',
       hasBackupKey: Boolean(rec?.backup_key_hash),
       emailConfigured: hasEmailProvider(config),
+      smsConfigured: hasSmsProvider(config),
     });
     return true;
   }
@@ -382,7 +417,7 @@ async function handleAuthRoutes(ctx) {
     const body = await readJsonBody(req);
     const target = findUserByIdentifier(db, body.identifier);
     if (!target) {
-      throw new HttpError(404, 'No account found with that Email or Username.');
+      throw new HttpError(404, 'No account found with that Email, Mobile Number, or Username.');
     }
 
     const now = Date.now();
@@ -394,40 +429,106 @@ async function handleAuthRoutes(ctx) {
       throw new HttpError(429, 'Too many reset code requests. Please wait a few minutes.');
     }
 
+    const rawChannel = String(body.channel || '').trim().toLowerCase();
+    const canEmail = Boolean(target.email && !target.email.endsWith('.local'));
+    const canSms = Boolean(target.phone);
+    const emailReady = hasEmailProvider(config);
+    const smsReady = hasSmsProvider(config);
+
+    let channel = rawChannel;
+    if (!channel) {
+      if (canEmail && emailReady) channel = 'email';
+      else if (canSms && smsReady) channel = 'sms';
+      else channel = 'email';
+    }
+
+    const wantEmail = channel === 'email' || channel === 'both';
+    const wantSms = channel === 'sms' || channel === 'both';
+    if (!wantEmail && !wantSms) {
+      throw new HttpError(400, 'OTP channel must be email, sms, or both.');
+    }
+
+    if (channel === 'email') {
+      if (!canEmail) throw new HttpError(400, 'This account has no valid Email ID.');
+      if (!emailReady) {
+        throw new HttpError(
+          503,
+          'Email OTP is not configured on this server yet. Add GMAIL_WEBHOOK_URL or BREVO_API_KEY in Render Env Vars, or use your Backup Recovery Key / Security Question.'
+        );
+      }
+    }
+    if (channel === 'sms') {
+      if (!canSms) throw new HttpError(400, 'No mobile number is saved on this account.');
+      if (!smsReady) {
+        throw new HttpError(
+          503,
+          'Mobile SMS OTP is not configured on this server yet. Add FAST2SMS_API_KEY or TWILIO keys in Render Env Vars, or use Email / Backup Key.'
+        );
+      }
+    }
+    if (channel === 'both') {
+      if ((!canEmail || !emailReady) && (!canSms || !smsReady)) {
+        throw new HttpError(
+          503,
+          'Neither Email OTP nor Mobile SMS OTP gateway is configured on this server yet.'
+        );
+      }
+    }
+
     const code = String(crypto.randomInt(100000, 1000000));
     const expiresAt = now + 15 * 60 * 1000;
+    const sentChannels = [];
+    const errors = [];
 
-    db.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at = 0').run(now, target.id);
-    db.prepare(
-      `INSERT INTO password_resets (user_id, code_hash, owner_code_enc, attempts, expires_at, used_at, created_at)
-       VALUES (?, ?, ?, 0, ?, 0, ?)`
-    ).run(target.id, hashPassword(code), encryptForOwner(db, config, code), expiresAt, now);
-
-    let delivery = 'owner_panel';
-    let emailError = '';
-    if (hasEmailProvider(config) && target.email && !target.email.endsWith('.local')) {
+    if (wantEmail && canEmail && emailReady) {
       try {
         await sendPasswordResetEmail(config, {
           to: target.email,
           username: target.username,
           code,
         });
-        delivery = 'email';
+        sentChannels.push('email');
       } catch (err) {
-        emailError = err.message;
+        errors.push(`Email: ${err.message}`);
       }
     }
 
+    if (wantSms && canSms && smsReady) {
+      try {
+        await sendPasswordResetSms(config, {
+          to: target.phone,
+          username: target.username,
+          code,
+        });
+        sentChannels.push('sms');
+      } catch (err) {
+        errors.push(`SMS: ${err.message}`);
+      }
+    }
+
+    if (sentChannels.length === 0) {
+      throw new HttpError(502, errors.join(' | ') || 'Could not send OTP. Check Email/SMS gateway settings.');
+    }
+
+    db.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at = 0').run(now, target.id);
+    db.prepare(
+      `INSERT INTO password_resets (user_id, code_hash, owner_code_enc, channel, attempts, expires_at, used_at, created_at)
+       VALUES (?, ?, '', ?, 0, ?, 0, ?)`
+    ).run(target.id, hashPassword(code), sentChannels.join('+'), expiresAt, now);
+
+    const targetsDesc = sentChannels
+      .map((ch) => (ch === 'email' ? maskEmail(target.email) : maskPhone(target.phone)))
+      .join(' & ');
+
     sendJson(res, 200, {
       ok: true,
-      delivery,
+      sentChannels,
+      delivery: sentChannels.join('+'),
       maskedEmail: maskEmail(target.email),
+      maskedPhone: maskPhone(target.phone),
       expiresInMinutes: 15,
-      message:
-        delivery === 'email'
-          ? `6-digit reset OTP sent to ${maskEmail(target.email)}.`
-          : '6-digit reset request created! Owner can view & share your OTP code from the /owner panel.',
-      emailError: emailError || undefined,
+      message: `6-digit OTP sent to ${targetsDesc}.`,
+      partialErrors: errors.length ? errors : undefined,
     });
     return true;
   }

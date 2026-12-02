@@ -11,9 +11,12 @@ const {
 const {
   normalizeUsername,
   isValidUsername,
+  normalizePhone,
+  isValidPhone,
   sanitizeText,
   validateMediaFile,
 } = require('../utils/validate');
+const { scheduleVaultSync } = require('../utils/vault');
 const {
   requireAuth,
   createNotification,
@@ -125,6 +128,12 @@ async function handleUserRoutes(ctx) {
     const nextBio = fields.bio !== undefined ? sanitizeText(fields.bio, 180) : me.bio;
     const nextWebsite =
       fields.website !== undefined ? sanitizeText(fields.website, 120) : me.website;
+    const nextPhone =
+      fields.phone !== undefined
+        ? String(fields.phone || '').trim() === ''
+          ? ''
+          : normalizePhone(fields.phone)
+        : String(me.phone || '');
     const nextIsPrivate =
       fields.is_private !== undefined
         ? fields.is_private === true || fields.is_private === 'true' || fields.is_private === 1 || fields.is_private === '1'
@@ -134,6 +143,19 @@ async function handleUserRoutes(ctx) {
 
     if (!isValidUsername(nextUsername)) {
       throw new HttpError(400, 'Username must be 3-30 characters (letters, numbers, underscores, or single dots).');
+    }
+
+    if (nextPhone && !isValidPhone(nextPhone)) {
+      throw new HttpError(400, 'Please enter a valid mobile number (e.g. 9876543210 or +919876543210).');
+    }
+
+    if (nextPhone && nextPhone !== (me.phone || '')) {
+      const takenPhone = db
+        .prepare('SELECT id FROM users WHERE phone = ? AND id != ?')
+        .get(nextPhone, me.id);
+      if (takenPhone) {
+        throw new HttpError(409, 'This mobile number is already linked to another account.');
+      }
     }
 
     if (nextUsername.toLowerCase() !== me.username.toLowerCase()) {
@@ -165,10 +187,11 @@ async function handleUserRoutes(ctx) {
 
     db.prepare(
       `UPDATE users
-       SET username = ?, full_name = ?, bio = ?, website = ?, avatar_url = ?, is_private = ?
+       SET username = ?, full_name = ?, bio = ?, website = ?, phone = ?, avatar_url = ?, is_private = ?
        WHERE id = ?`
-    ).run(nextUsername, nextFullName, nextBio, nextWebsite, nextAvatarUrl, nextIsPrivate, me.id);
+    ).run(nextUsername, nextFullName, nextBio, nextWebsite, nextPhone, nextAvatarUrl, nextIsPrivate, me.id);
 
+    scheduleVaultSync(db, config);
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(me.id);
     sendJson(res, 200, { user: getProfileSummary(db, updated, me.id) });
     return true;

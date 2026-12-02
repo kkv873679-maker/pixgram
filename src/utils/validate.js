@@ -2,6 +2,24 @@ const path = require('node:path');
 
 const USERNAME_RE = /^(?!.*\.\.)(?!\.)[a-z0-9._]{3,30}(?<!\.)$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_E164_RE = /^\+[1-9]\d{7,14}$/;
+
+function normalizePhone(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const hasPlus = s.startsWith('+');
+  const digits = s.replace(/\D/g, '');
+  if (!digits) return '';
+  if (hasPlus) return `+${digits}`;
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) return `+91${digits.slice(1)}`;
+  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
+  return `+${digits}`;
+}
+
+function isValidPhone(phone) {
+  return typeof phone === 'string' && PHONE_E164_RE.test(phone);
+}
 
 const IMAGE_MIME_EXT = {
   'image/jpeg': '.jpg',
@@ -145,6 +163,8 @@ module.exports = {
   isValidUsername,
   normalizeEmail,
   isValidEmail,
+  normalizePhone,
+  isValidPhone,
   isValidPassword,
   sanitizeText,
   validateMediaFile,

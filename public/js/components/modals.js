@@ -579,6 +579,13 @@ export function openEditProfileModal(profile, { onUpdated } = {}) {
 
   const usernameInput = h('input', { className: 'input', value: profile.username, maxLength: 30 });
   const fullNameInput = h('input', { className: 'input', value: profile.full_name, maxLength: 60 });
+  const phoneInput = h('input', {
+    className: 'input',
+    type: 'tel',
+    value: profile.phone || '',
+    placeholder: 'e.g. 9876543210 or +919876543210',
+    maxLength: 20,
+  });
   const bioInput = h('textarea', { className: 'textarea', value: profile.bio || '', maxLength: 180 });
   const websiteInput = h('input', {
     className: 'input',
@@ -600,6 +607,7 @@ export function openEditProfileModal(profile, { onUpdated } = {}) {
           const fd = new FormData();
           fd.append('username', usernameInput.value.trim());
           fd.append('full_name', fullNameInput.value.trim());
+          fd.append('phone', phoneInput.value.trim());
           fd.append('bio', bioInput.value.trim());
           fd.append('website', websiteInput.value.trim());
           if (selectedAvatarFile) {
@@ -639,6 +647,7 @@ export function openEditProfileModal(profile, { onUpdated } = {}) {
     ),
     h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Name'), fullNameInput),
     h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Username'), usernameInput),
+    h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Mobile Number (for OTP)'), phoneInput),
     h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Bio'), bioInput),
     h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Website'), websiteInput),
     saveBtn

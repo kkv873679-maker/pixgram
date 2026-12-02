@@ -310,6 +310,7 @@ function getProfileSummary(db, userRow, viewerId) {
 
   if (viewerId === u.id) {
     profile.email = u.email;
+    profile.phone = u.phone || '';
   }
 
   return profile;

@@ -174,9 +174,7 @@ export function renderAuthView() {
             forgotIdentifier = id;
             forgotLookup = res;
             otpMessage = '';
-            if (res.hasQuestion) activeRecoveryTab = 'question';
-            else if (res.hasBackupKey) activeRecoveryTab = 'backup_key';
-            else activeRecoveryTab = 'otp';
+            activeRecoveryTab = 'otp';
             renderForgotView();
           } catch (err) {
             showToast(err.message, true);
@@ -185,16 +183,16 @@ export function renderAuthView() {
           }
         },
       },
-      h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Email (Gmail) or Username'), idInput),
+      h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Email, Mobile Number, or Username'), idInput),
       lookupBtn
     );
 
     let resetSection = null;
     if (forgotLookup) {
       const methods = [];
-      if (forgotLookup.hasQuestion) methods.push({ id: 'question', label: 'Security Question' });
+      methods.push({ id: 'otp', label: 'Email / Mobile OTP' });
       if (forgotLookup.hasBackupKey) methods.push({ id: 'backup_key', label: 'Backup Key' });
-      methods.push({ id: 'otp', label: '6-Digit Code' });
+      if (forgotLookup.hasQuestion) methods.push({ id: 'question', label: 'Security Question' });
 
       const tabsRow = h(
         'div',
@@ -217,33 +215,58 @@ export function renderAuthView() {
 
       let otpTriggerBlock = null;
       if (activeRecoveryTab === 'otp') {
-        const sendOtpBtn = h(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-secondary btn-full',
-            style: { marginBottom: '10px' },
-            onClick: async () => {
-              sendOtpBtn.disabled = true;
-              sendOtpBtn.textContent = 'Requesting 6-digit code...';
-              try {
-                const res = await api.post('/api/auth/forgot-password', { identifier: forgotIdentifier });
-                otpMessage = res.message || 'Reset code generated!';
-                showToast(otpMessage);
-                renderForgotView();
-              } catch (err) {
-                showToast(err.message, true);
-                sendOtpBtn.disabled = false;
-                sendOtpBtn.textContent = 'Send / Request 6-Digit Code';
-              }
+        const makeOtpBtn = (channel, label) => {
+          const btn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn btn-secondary btn-full',
+              style: { marginBottom: '8px' },
+              onClick: async () => {
+                btn.disabled = true;
+                btn.textContent = 'Sending OTP...';
+                try {
+                  const res = await api.post('/api/auth/forgot-password', {
+                    identifier: forgotIdentifier,
+                    channel,
+                  });
+                  otpMessage = res.message || 'OTP sent!';
+                  showToast(otpMessage);
+                  renderForgotView();
+                } catch (err) {
+                  showToast(err.message, true);
+                  btn.disabled = false;
+                  btn.textContent = label;
+                }
+              },
             },
-          },
-          'Send / Request 6-Digit Reset Code'
-        );
+            label
+          );
+          return btn;
+        };
+
+        const channelBtns = [];
+        if (forgotLookup.hasEmail) {
+          channelBtns.push(makeOtpBtn('email', `Send OTP to Email (${forgotLookup.maskedEmail})`));
+        }
+        if (forgotLookup.hasPhone) {
+          channelBtns.push(makeOtpBtn('sms', `Send OTP to Mobile (${forgotLookup.maskedPhone})`));
+        }
+        if (forgotLookup.hasEmail && forgotLookup.hasPhone) {
+          channelBtns.push(makeOtpBtn('both', 'Send OTP to Both (Email & Mobile)'));
+        }
+
         otpTriggerBlock = h(
           'div',
           {},
-          sendOtpBtn,
+          ...channelBtns,
+          !forgotLookup.hasPhone
+            ? h(
+                'div',
+                { style: { fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px' } },
+                'Mobile SMS OTP ke liye pehle Profile -> Edit Profile me apna mobile number add karein.'
+              )
+            : null,
           otpMessage
             ? h(
                 'div',
@@ -269,13 +292,13 @@ export function renderAuthView() {
           ? 'Enter your secret answer'
           : activeRecoveryTab === 'backup_key'
             ? 'Enter Backup Key (e.g. PG-XXXX-XXXX)'
-            : 'Enter 6-digit Reset Code (OTP)';
+            : 'Enter 6-digit OTP received on Email / Mobile';
       const secretLabel =
         activeRecoveryTab === 'question'
           ? `Question: ${forgotLookup.question}`
           : activeRecoveryTab === 'backup_key'
             ? 'Backup Recovery Key'
-            : '6-Digit Reset Code (Email / Owner Panel)';
+            : '6-Digit OTP Code (Email / SMS)';
 
       const secretInput = h('input', {
         className: 'input',
@@ -326,7 +349,7 @@ export function renderAuthView() {
         h(
           'div',
           { style: { fontSize: '13px', marginBottom: '10px', color: 'var(--text-secondary)' } },
-          `Account: @${forgotLookup.username} (${forgotLookup.maskedEmail})`
+          `Account: @${forgotLookup.username} (${forgotLookup.maskedEmail}${forgotLookup.maskedPhone ? ` · ${forgotLookup.maskedPhone}` : ''})`
         ),
         tabsRow,
         otpTriggerBlock,
@@ -395,10 +418,18 @@ export function renderAuthView() {
       autoComplete: 'email',
     });
 
+    const phoneInput = h('input', {
+      className: 'input',
+      type: 'tel',
+      placeholder: 'Mobile Number (e.g. 9876543210)',
+      maxLength: 20,
+      autoComplete: 'tel',
+    });
+
     const loginIdentifierInput = h('input', {
       className: 'input',
       type: 'text',
-      placeholder: 'Email (Gmail) or username',
+      placeholder: 'Email, Mobile Number, or Username',
       required: true,
       autoComplete: 'username',
     });
@@ -465,6 +496,7 @@ export function renderAuthView() {
             const res = isSignup
               ? await api.post('/api/auth/register', {
                   email: emailInput.value.trim(),
+                  phone: phoneInput.value.trim(),
                   full_name: fullNameInput.value.trim(),
                   username: signupUsernameInput.value.trim(),
                   password: passField.input.value,
@@ -493,13 +525,14 @@ export function renderAuthView() {
       isSignup
         ? [
             h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Gmail / Email'), emailInput),
+            h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Mobile Number (for SMS OTP)'), phoneInput),
             h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Full Name'), fullNameInput),
             h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Username'), signupUsernameInput),
           ]
         : h(
             'div',
             { className: 'field-group' },
-            h('label', { className: 'field-label' }, 'Email (Gmail) or Username'),
+            h('label', { className: 'field-label' }, 'Email, Mobile Number, or Username'),
             loginIdentifierInput
           ),
       h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Password'), passField.wrap),

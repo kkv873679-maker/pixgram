@@ -7,15 +7,13 @@ const {
   buildClearCookie,
 } = require('../utils/auth');
 const { HttpError, sendJson, readJsonBody } = require('../utils/http');
-const { isValidPassword } = require('../utils/validate');
 const {
   getOwnerSetting,
   setOwnerSetting,
   getOwnerSigningSecret,
-  encryptForOwner,
-  decryptForOwner,
 } = require('../utils/ownerCrypto');
 const { hasEmailProvider } = require('../utils/mailer');
+const { hasSmsProvider } = require('../utils/sms');
 const {
   createVaultSnapshot,
   restoreVaultSnapshot,
@@ -223,6 +221,7 @@ function getOwnerStatsPayload(db, config, githubStats) {
          u.id,
          u.username,
          u.email,
+         u.phone,
          u.full_name,
          u.bio,
          u.avatar_url,
@@ -279,29 +278,6 @@ function getOwnerStatsPayload(db, config, githubStats) {
     )
     .all();
 
-  const now = Date.now();
-  const pendingResets = db
-    .prepare(
-      `SELECT r.id, r.user_id, r.owner_code_enc, r.expires_at, r.created_at,
-              u.username, u.email, u.full_name
-       FROM password_resets r
-       JOIN users u ON u.id = r.user_id
-       WHERE r.used_at = 0 AND r.expires_at > ?
-       ORDER BY r.created_at DESC
-       LIMIT 30`
-    )
-    .all(now)
-    .map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      username: r.username,
-      email: r.email,
-      full_name: r.full_name,
-      code: decryptForOwner(db, config, r.owner_code_enc),
-      expiresAt: r.expires_at,
-      createdAt: r.created_at,
-    }));
-
   const serverDownloadsTotal = Number(dlTotals?.serverDownloadsTotal || 0);
   const githubApkDownloads = Number(githubStats?.totalApkDownloads || 0);
 
@@ -310,6 +286,7 @@ function getOwnerStatsPayload(db, config, githubStats) {
     appVersion: '5.0.01',
     generatedAt: new Date().toISOString(),
     emailConfigured: hasEmailProvider(config),
+    smsConfigured: hasSmsProvider(config),
     vault: {
       configured: Boolean(config.vaultToken),
       repo: config.vaultRepo,
@@ -334,7 +311,6 @@ function getOwnerStatsPayload(db, config, githubStats) {
     downloadsByFile,
     recentDownloads,
     githubReleases: githubStats,
-    passwordResets: pendingResets,
     users,
   };
 }
@@ -530,51 +506,6 @@ async function handleOwnerRoutes(ctx) {
     }
     const result = await restoreVaultFromGitHub(db, config);
     sendJson(res, 200, result);
-    return true;
-  }
-
-  if (method === 'POST' && pathOnly === '/api/owner/issue-reset') {
-    requireOwnerAuth(req, db, config);
-    const body = await readJsonBody(req);
-    const userId = Number(body.userId || 0);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      throw new HttpError(400, 'Valid userId is required');
-    }
-    const targetUser = db.prepare('SELECT id, username, email FROM users WHERE id = ?').get(userId);
-    if (!targetUser) {
-      throw new HttpError(404, 'User not found');
-    }
-
-    const tempPass = String(body.temporaryPassword || '').trim();
-    if (tempPass) {
-      if (!isValidPassword(tempPass)) {
-        throw new HttpError(400, 'Temporary password must be 6-128 characters');
-      }
-      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(tempPass), userId);
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
-      db.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at = 0').run(Date.now(), userId);
-      scheduleVaultSync(db, config);
-      sendJson(res, 200, { ok: true, mode: 'password_updated', username: targetUser.username });
-      return true;
-    }
-
-    const code = String(crypto.randomInt(100000, 1000000));
-    const now = Date.now();
-    const expiresAt = now + 15 * 60 * 1000;
-    db.prepare('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at = 0').run(now, userId);
-    db.prepare(
-      `INSERT INTO password_resets (user_id, code_hash, owner_code_enc, attempts, expires_at, used_at, created_at)
-       VALUES (?, ?, ?, 0, ?, 0, ?)`
-    ).run(userId, hashPassword(code), encryptForOwner(db, config, code), expiresAt, now);
-
-    sendJson(res, 201, {
-      ok: true,
-      mode: 'otp_issued',
-      username: targetUser.username,
-      email: targetUser.email,
-      code,
-      expiresAt,
-    });
     return true;
   }
 
