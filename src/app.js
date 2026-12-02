@@ -19,6 +19,7 @@ const { handleNotificationRoutes } = require('./routes/notifications');
 const { handleMessageRoutes } = require('./routes/messages');
 const { handleCallRoutes } = require('./routes/calls');
 const { handleAiRoutes } = require('./routes/ai');
+const { handleMusicRoutes } = require('./routes/music');
 
 function createApp(overrides = {}) {
   const config = getConfig(overrides);
@@ -38,6 +39,7 @@ function createApp(overrides = {}) {
     handleMessageRoutes,
     handleCallRoutes,
     handleAiRoutes,
+    handleMusicRoutes,
   ];
 
   function applyCorsHeaders(req, res) {

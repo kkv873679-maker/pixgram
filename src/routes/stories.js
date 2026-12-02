@@ -10,6 +10,7 @@ const {
 } = require('../utils/http');
 const { sanitizeText, validateMediaFile } = require('../utils/validate');
 const { requireAuth } = require('./helpers');
+const { resolveMusicFields } = require('./music');
 
 async function handleStoryRoutes(ctx) {
   const { req, res, db, config, pathOnly, method, user } = ctx;
@@ -21,7 +22,9 @@ async function handleStoryRoutes(ctx) {
     const rows = toPlainAll(
       db
         .prepare(
-          `SELECT s.id, s.user_id, s.media_url, s.media_type, s.caption_text, s.created_at, s.expires_at,
+          `SELECT s.id, s.user_id, s.media_url, s.media_type, s.caption_text,
+                  s.music_title, s.music_artist, s.music_url, s.music_start,
+                  s.created_at, s.expires_at,
                   u.username, u.full_name, u.avatar_url, u.is_verified,
                   EXISTS (SELECT 1 FROM story_views sv WHERE sv.story_id = s.id AND sv.viewer_id = ?) AS is_viewed,
                   (SELECT COUNT(*) FROM story_views sv2 WHERE sv2.story_id = s.id) AS views_count,
@@ -65,6 +68,14 @@ async function handleStoryRoutes(ctx) {
         media_url: r.media_url,
         media_type: r.media_type,
         caption_text: r.caption_text,
+        music: r.music_url
+          ? {
+              title: r.music_title,
+              artist: r.music_artist,
+              url: r.music_url,
+              start: Number(r.music_start || 0),
+            }
+          : null,
         created_at: r.created_at,
         expires_at: r.expires_at,
         is_viewed: isViewed,
@@ -94,6 +105,7 @@ async function handleStoryRoutes(ctx) {
     }
 
     const captionText = sanitizeText(fields.caption_text, 200);
+    const music = resolveMusicFields(fields, files, config);
     fs.mkdirSync(config.uploadDir, { recursive: true });
     const filename = `story_${crypto.randomUUID()}${check.ext}`;
     fs.writeFileSync(path.join(config.uploadDir, filename), mediaFile.data);
@@ -103,14 +115,38 @@ async function handleStoryRoutes(ctx) {
     const expiresAt = now + 24 * 60 * 60 * 1000;
     const info = db
       .prepare(
-        `INSERT INTO stories (user_id, media_url, media_type, caption_text, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO stories (user_id, media_url, media_type, caption_text, music_title, music_artist, music_url, music_start, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(me.id, mediaUrl, check.mediaType, captionText, now, expiresAt);
+      .run(
+        me.id,
+        mediaUrl,
+        check.mediaType,
+        captionText,
+        music.musicTitle,
+        music.musicArtist,
+        music.musicUrl,
+        music.musicStart,
+        now,
+        expiresAt
+      );
 
-    const story = toPlain(
+    const row = toPlain(
       db.prepare('SELECT * FROM stories WHERE id = ?').get(Number(info.lastInsertRowid))
     );
+    const story = row
+      ? {
+          ...row,
+          music: row.music_url
+            ? {
+                title: row.music_title,
+                artist: row.music_artist,
+                url: row.music_url,
+                start: Number(row.music_start || 0),
+              }
+            : null,
+        }
+      : null;
     sendJson(res, 201, { story });
     return true;
   }
@@ -263,6 +299,9 @@ async function handleStoryRoutes(ctx) {
     db.prepare('DELETE FROM stories WHERE id = ?').run(storyId);
     if (story.media_url && story.media_url.startsWith('/uploads/')) {
       fs.rmSync(path.join(config.uploadDir, path.basename(story.media_url)), { force: true });
+    }
+    if (story.music_url && story.music_url.startsWith('/uploads/')) {
+      fs.rmSync(path.join(config.uploadDir, path.basename(story.music_url)), { force: true });
     }
     sendJson(res, 200, { ok: true });
     return true;

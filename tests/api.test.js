@@ -495,5 +495,94 @@ describe('PixGram Full-Stack API v2', () => {
     const aiHistory = await bob.request('/api/ai/messages');
     assert.equal(aiHistory.status, 200);
     assert.equal(aiHistory.json.messages.length, 2);
+
+    // Music Catalog + Attaching Built-in & Custom Songs to Posts and Stories
+    const musicList = await bob.request('/api/music');
+    assert.equal(musicList.status, 200);
+    assert.ok(musicList.json.tracks.length >= 10);
+
+    const desiList = await bob.request('/api/music?q=desi');
+    assert.equal(desiList.status, 200);
+    assert.ok(desiList.json.tracks.some((t) => t.url === '/music/desi_beat.mp3'));
+
+    // Post with built-in catalog song
+    const catalogPostForm = makeMultipartBody(
+      {
+        caption: 'Vibe check with built-in track',
+        music_url: '/music/golden_lofi.mp3',
+        music_start: '4',
+      },
+      { media: { filename: 'lofi.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const catalogPostRes = await bob.request('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${catalogPostForm.boundary}` },
+      body: catalogPostForm.body,
+    });
+    assert.equal(catalogPostRes.status, 201);
+    assert.equal(catalogPostRes.json.post.music.url, '/music/golden_lofi.mp3');
+    assert.equal(catalogPostRes.json.post.music.title, 'Golden Hour Lo-Fi');
+    assert.equal(catalogPostRes.json.post.music.start, 4);
+
+    // Story with built-in song
+    const storyMusicForm = makeMultipartBody(
+      {
+        caption_text: 'Evening drive',
+        music_url: '/music/desi_beat.mp3',
+        music_start: '2',
+      },
+      { media: { filename: 'story.png', contentType: 'image/png', data: SAMPLE_PNG } }
+    );
+    const storyMusicRes = await bob.request('/api/stories', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${storyMusicForm.boundary}` },
+      body: storyMusicForm.body,
+    });
+    assert.equal(storyMusicRes.status, 201);
+    assert.equal(storyMusicRes.json.story.music.url, '/music/desi_beat.mp3');
+
+    const storiesFeed = await alice.request('/api/stories');
+    assert.equal(storiesFeed.status, 200);
+    const bobStories = storiesFeed.json.groups.find((g) => g.user.username === 'bob_caller');
+    assert.ok(bobStories);
+    assert.equal(bobStories.stories[0].music.title, 'Desi Beat Drop');
+
+    // Post with custom phone MP3 upload + delete cleanup check
+    const SAMPLE_MP3 = Buffer.concat([Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00', 'binary'), Buffer.from('\xff\xfb\x90\x00test', 'binary')]);
+    const customMusicForm = makeMultipartBody(
+      {
+        caption: 'My custom phone song',
+        music_title: 'Kesariya Remix',
+        music_artist: 'Phone Audio',
+        music_start: '3',
+      },
+      {
+        media: { filename: 'cover.png', contentType: 'image/png', data: SAMPLE_PNG },
+        music: { filename: 'kesariya.mp3', contentType: 'audio/mpeg', data: SAMPLE_MP3 },
+      }
+    );
+    const customPostRes = await bob.request('/api/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${customMusicForm.boundary}` },
+      body: customMusicForm.body,
+    });
+    assert.equal(customPostRes.status, 201);
+    const customMusicUrl = customPostRes.json.post.music.url;
+    assert.ok(customMusicUrl.startsWith('/uploads/music_'));
+    assert.equal(customPostRes.json.post.music.title, 'Kesariya Remix');
+    assert.equal(customPostRes.json.post.music.start, 3);
+
+    const mp3Filename = path.basename(customMusicUrl);
+    const mp3DiskPath = path.join(tmpDir, 'uploads', mp3Filename);
+    assert.equal(fs.existsSync(mp3DiskPath), true);
+
+    const fetchedSong = await bob.request(customMusicUrl);
+    assert.equal(fetchedSong.status, 200);
+
+    const delCustomPost = await bob.request(`/api/posts/${customPostRes.json.post.id}`, {
+      method: 'DELETE',
+    });
+    assert.equal(delCustomPost.status, 200);
+    assert.equal(fs.existsSync(mp3DiskPath), false);
   });
 });

@@ -10,6 +10,7 @@ import {
   showToast,
 } from '../utils.js';
 import { createModalShell } from './modals.js';
+import { claimAudioFocus, setupTrackAudio } from './musicPicker.js';
 
 export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = false, onUpdate } = {}) {
   const storyRoot = document.getElementById('story-root');
@@ -30,10 +31,19 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
   let elapsedBeforePause = 0;
   let durationMs = 5000;
   let activeVideo = null;
+  let activeAudio = null;
+  let storyMusicMuted = false;
 
   const overlay = h('div', { className: 'story-viewer-overlay' });
   const frame = h('div', { className: 'story-viewer-frame' });
   overlay.appendChild(frame);
+
+  function stopStoryAudio() {
+    if (activeAudio) {
+      activeAudio.pause();
+      activeAudio = null;
+    }
+  }
 
   function closeViewer() {
     if (rafId) cancelAnimationFrame(rafId);
@@ -41,6 +51,7 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
       activeVideo.pause();
       activeVideo = null;
     }
+    stopStoryAudio();
     document.removeEventListener('keydown', onKeyDown);
     overlay.remove();
     if (onUpdate) onUpdate();
@@ -87,9 +98,11 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
     if (paused) {
       elapsedBeforePause += performance.now() - startTime;
       if (activeVideo) activeVideo.pause();
+      if (activeAudio) activeAudio.pause();
     } else {
       startTime = performance.now();
       if (activeVideo) activeVideo.play().catch(() => {});
+      if (activeAudio && !storyMusicMuted) activeAudio.play().catch(() => {});
     }
   }
 
@@ -99,6 +112,7 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
       activeVideo.pause();
       activeVideo = null;
     }
+    stopStoryAudio();
     paused = false;
     elapsedBeforePause = 0;
     durationMs = 5000;
@@ -213,7 +227,7 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
         src: resolveUrl(item.media_url),
         playsInline: true,
         autoplay: true,
-        muted: false,
+        muted: Boolean(item.music?.url),
       });
       activeVideo = vid;
       vid.addEventListener('loadedmetadata', () => {
@@ -229,6 +243,55 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
       stage.appendChild(vid);
     } else {
       stage.appendChild(h('img', { src: resolveUrl(item.media_url), alt: 'Story' }));
+    }
+
+    let storyMusicPill = null;
+    if (item.music?.url) {
+      const audio = setupTrackAudio(item.music.url, item.music.start);
+      activeAudio = audio;
+      const disc = h('span', { className: 'music-disc' }, icons.music(12));
+      const stateIcon = h('span', {}, storyMusicMuted ? icons.volumeOff(13) : icons.volumeOn(13));
+      const syncAudioUi = (playing) => {
+        disc.classList.toggle('spinning', playing);
+        stateIcon.innerHTML = '';
+        stateIcon.appendChild(playing ? icons.volumeOn(13) : icons.volumeOff(13));
+      };
+      storyMusicPill = h(
+        'button',
+        {
+          type: 'button',
+          className: 'story-music-pill',
+          onClick: (e) => {
+            e.stopPropagation();
+            if (!activeAudio) return;
+            if (activeAudio.paused || storyMusicMuted) {
+              storyMusicMuted = false;
+              claimAudioFocus(activeAudio);
+              activeAudio
+                .play()
+                .then(() => syncAudioUi(true))
+                .catch(() => syncAudioUi(false));
+            } else {
+              storyMusicMuted = true;
+              activeAudio.pause();
+              syncAudioUi(false);
+            }
+          },
+        },
+        disc,
+        h('span', { className: 'story-music-text' }, `${item.music.title} • ${item.music.artist}`),
+        stateIcon
+      );
+      if (!storyMusicMuted) {
+        claimAudioFocus(audio);
+        audio
+          .play()
+          .then(() => syncAudioUi(true))
+          .catch(() => {
+            storyMusicMuted = true;
+            syncAudioUi(false);
+          });
+      }
     }
 
     if (item.caption_text) {
@@ -357,7 +420,7 @@ export function openStoryViewer(groups, startGroupIndex = 0, { isHighlight = fal
       );
     }
 
-    frame.append(progressRow, headerBar, stage, leftZone, rightZone, footerBar);
+    frame.append(progressRow, headerBar, storyMusicPill, stage, leftZone, rightZone, footerBar);
 
     startTime = performance.now();
     const activeFill = fills[itemIdx];

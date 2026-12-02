@@ -3,11 +3,13 @@ import { icons } from '../icons.js';
 import { store } from '../state.js';
 import { h, renderAvatar, showToast } from '../utils.js';
 import { closeModal, createModalShell } from './modals.js';
+import { appendMusicToFormData, createMusicPickerField } from './musicPicker.js';
 import { openStoryViewer } from './storyViewer.js';
 
 export function openCreateStoryModal({ onCreated } = {}) {
   let selectedFile = null;
   let previewUrl = null;
+  let selectedMusic = null;
 
   const previewStage = h(
     'div',
@@ -46,6 +48,13 @@ export function openCreateStoryModal({ onCreated } = {}) {
     maxLength: 200,
   });
 
+  const musicField = createMusicPickerField({
+    value: null,
+    onChange: (next) => {
+      selectedMusic = next;
+    },
+  });
+
   const submitBtn = h('button', { type: 'submit', className: 'btn btn-primary btn-full' }, 'Share to Your Story');
 
   const form = h(
@@ -63,6 +72,7 @@ export function openCreateStoryModal({ onCreated } = {}) {
           const fd = new FormData();
           fd.append('media', selectedFile);
           fd.append('caption_text', captionInput.value.trim());
+          appendMusicToFormData(fd, selectedMusic);
           await api.upload('/api/stories', 'POST', fd);
           if (previewUrl) URL.revokeObjectURL(previewUrl);
           closeModal();
@@ -78,6 +88,7 @@ export function openCreateStoryModal({ onCreated } = {}) {
     fileInput,
     previewStage,
     h('div', { className: 'field-group' }, captionInput),
+    musicField.el,
     submitBtn
   );
 

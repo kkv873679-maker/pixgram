@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { appendMusicToFormData, createMusicPickerField } from '../components/musicPicker.js';
 import { icons } from '../icons.js';
 import { navigate } from '../state.js';
 import { h, showToast } from '../utils.js';
@@ -46,6 +47,7 @@ export function renderCreateView() {
   let createType = 'post'; // 'post' | 'story'
   let items = []; // [{ file, url, isVideo, isGif, filter }]
   let activeIdx = 0;
+  let selectedMusic = null;
 
   const container = h('div', { className: 'page-container' });
   const card = h('div', { className: 'create-card' });
@@ -107,6 +109,13 @@ export function renderCreateView() {
     className: 'input',
     placeholder: 'Add location (optional)',
     maxLength: 100,
+  });
+
+  const musicField = createMusicPickerField({
+    value: null,
+    onChange: (next) => {
+      selectedMusic = next;
+    },
   });
 
   function renderInner() {
@@ -316,10 +325,14 @@ export function renderCreateView() {
               fd.append('media', f);
             }
 
+            appendMusicToFormData(fd, selectedMusic);
+
             if (createType === 'story') {
               fd.append('caption_text', captionInput.value.trim());
               await api.upload('/api/stories', 'POST', fd);
               clearItems();
+              selectedMusic = null;
+              musicField.setValue(null);
               showToast('Story published!');
               navigate('/');
             } else {
@@ -327,6 +340,8 @@ export function renderCreateView() {
               fd.append('location', locationInput.value.trim());
               await api.upload('/api/posts', 'POST', fd);
               clearItems();
+              selectedMusic = null;
+              musicField.setValue(null);
               showToast(items.length > 1 ? 'Carousel shared!' : 'Post shared!');
               navigate('/');
             }
@@ -374,6 +389,7 @@ export function renderCreateView() {
         ),
         captionInput
       ),
+      musicField.el,
       createType === 'post'
         ? h('div', { className: 'field-group' }, h('label', { className: 'field-label' }, 'Location'), locationInput)
         : null,

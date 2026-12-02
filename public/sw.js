@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pixgram-shell-v5';
+const CACHE_NAME = 'pixgram-shell-v6';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -13,6 +13,7 @@ const SHELL_ASSETS = [
   '/js/icons.js',
   '/js/components/postCard.js',
   '/js/components/modals.js',
+  '/js/components/musicPicker.js',
   '/js/components/postDetailModal.js',
   '/js/components/storiesTray.js',
   '/js/components/storyViewer.js',

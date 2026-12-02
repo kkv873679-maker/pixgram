@@ -26,6 +26,8 @@ const MIME_TYPES = {
   '.ogg': 'audio/ogg',
   '.m4a': 'audio/mp4',
   '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.aac': 'audio/aac',
   '.apk': 'application/vnd.android.package-archive',
   '.ico': 'image/x-icon',
 };

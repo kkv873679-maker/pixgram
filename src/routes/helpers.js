@@ -50,7 +50,8 @@ function createNotification(db, { recipientId, actorId, type, postId = null, com
 
 const POST_SELECT_BASE = `
   SELECT
-    p.id, p.user_id, p.media_url, p.media_type, p.caption, p.location, p.created_at,
+    p.id, p.user_id, p.media_url, p.media_type, p.caption, p.location,
+    p.music_title, p.music_artist, p.music_url, p.music_start, p.created_at,
     u.username, u.full_name, u.avatar_url, u.is_verified,
     (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
     (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count
@@ -156,6 +157,14 @@ function enrichPosts(db, rawPosts, viewerId) {
       media,
       caption: p.caption,
       location: p.location,
+      music: p.music_url
+        ? {
+            title: p.music_title,
+            artist: p.music_artist,
+            url: p.music_url,
+            start: Number(p.music_start || 0),
+          }
+        : null,
       created_at: p.created_at,
       author: {
         id: p.user_id,

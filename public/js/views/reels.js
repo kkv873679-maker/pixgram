@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { openCommentsModal, openSharePostModal } from '../components/modals.js';
+import { claimAudioFocus, setupTrackAudio } from '../components/musicPicker.js';
 import { resolveUrl } from '../config.js';
 import { icons } from '../icons.js';
 import { navigate, openProfile, store } from '../state.js';
@@ -40,18 +41,29 @@ export function renderReelsView() {
         return;
       }
 
-      const videos = [];
+      const reelItems = [];
       const observer =
         'IntersectionObserver' in window
           ? new IntersectionObserver(
               (entries) => {
                 for (const entry of entries) {
                   const vid = entry.target;
+                  const entryItem = reelItems.find((r) => r.videoEl === vid);
+                  const trackAudio = entryItem?.trackAudio || null;
                   if (entry.isIntersecting) {
-                    vid.muted = isMuted;
+                    vid.muted = trackAudio ? true : isMuted;
                     vid.play().catch(() => {});
+                    if (trackAudio) {
+                      if (!isMuted) {
+                        claimAudioFocus(trackAudio);
+                        trackAudio.play().catch(() => {});
+                      } else {
+                        trackAudio.pause();
+                      }
+                    }
                   } else {
                     vid.pause();
+                    if (trackAudio) trackAudio.pause();
                   }
                 }
               },
@@ -60,15 +72,17 @@ export function renderReelsView() {
           : null;
 
       for (const post of data.posts) {
+        const trackAudio = post.music?.url ? setupTrackAudio(post.music.url, post.music.start) : null;
         const videoEl = h('video', {
           src: resolveUrl(post.media_url),
           className: 'reel-video',
           loop: true,
-          muted: isMuted,
+          muted: trackAudio ? true : isMuted,
           playsInline: true,
           preload: 'metadata',
         });
-        videos.push(videoEl);
+        const reelEntry = { videoEl, trackAudio, visible: false };
+        reelItems.push(reelEntry);
 
         const progressFill = h('div', { className: 'reel-progress-fill' });
         const progressBar = h('div', { className: 'reel-progress-bar' }, progressFill);
@@ -131,9 +145,14 @@ export function renderReelsView() {
             singleTapTimer = setTimeout(() => {
               if (videoEl.paused) {
                 videoEl.play().catch(() => {});
+                if (trackAudio && !isMuted) {
+                  claimAudioFocus(trackAudio);
+                  trackAudio.play().catch(() => {});
+                }
                 playIndicator.style.display = 'none';
               } else {
                 videoEl.pause();
+                if (trackAudio) trackAudio.pause();
                 playIndicator.style.display = 'flex';
               }
             }, 220);
@@ -189,7 +208,19 @@ export function renderReelsView() {
             className: 'reel-rail-btn',
             onClick: () => {
               isMuted = !isMuted;
-              for (const v of videos) v.muted = isMuted;
+              for (const item of reelItems) {
+                if (item.trackAudio) {
+                  item.videoEl.muted = true;
+                  if (!isMuted && !item.videoEl.paused && item.videoEl.isConnected) {
+                    claimAudioFocus(item.trackAudio);
+                    item.trackAudio.play().catch(() => {});
+                  } else {
+                    item.trackAudio.pause();
+                  }
+                } else {
+                  item.videoEl.muted = isMuted;
+                }
+              }
               document.querySelectorAll('.reel-mute-icon').forEach((el) => {
                 el.innerHTML = '';
                 el.appendChild(isMuted ? icons.volumeOff(22) : icons.volumeOn(22));
@@ -254,8 +285,10 @@ export function renderReelsView() {
             h(
               'div',
               { className: 'reel-audio-pill' },
-              icons.music(13),
-              `Original audio • @${post.author.username}`
+              h('span', { className: post.music?.url ? 'music-disc spinning' : '' }, icons.music(13)),
+              post.music?.url
+                ? `${post.music.title} • ${post.music.artist}`
+                : `Original audio • @${post.author.username}`
             )
           ),
           h(
@@ -280,6 +313,13 @@ export function renderReelsView() {
         );
 
         container.appendChild(slide);
+        if (trackAudio) {
+          trackAudio.addEventListener('timeupdate', () => {
+            if (!slide.isConnected && !trackAudio.paused) {
+              trackAudio.pause();
+            }
+          });
+        }
         if (observer) observer.observe(videoEl);
       }
     } catch (err) {

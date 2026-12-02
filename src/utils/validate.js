@@ -21,7 +21,12 @@ const AUDIO_MIME_EXT = {
   'audio/webm': '.webm',
   'audio/ogg': '.ogg',
   'audio/mp4': '.m4a',
+  'audio/x-m4a': '.m4a',
   'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/aac': '.aac',
 };
 
 function normalizeUsername(raw) {
@@ -81,10 +86,20 @@ function hasValidMagicBytes(buf, ext) {
       (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)
     );
   }
+  if (ext === '.wav') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WAVE'
+    );
+  }
+  if (ext === '.aac') {
+    return buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0;
+  }
   return false;
 }
 
-function validateMediaFile(file, { allowVideo = true, allowAudio = false } = {}) {
+function validateMediaFile(file, { allowImage = true, allowVideo = true, allowAudio = false } = {}) {
   if (!file || !Buffer.isBuffer(file.data) || file.data.length === 0) {
     return { error: 'Media file is required' };
   }
@@ -92,7 +107,7 @@ function validateMediaFile(file, { allowVideo = true, allowAudio = false } = {})
   const mime = String(file.contentType || '').split(';')[0].trim().toLowerCase();
   const origExt = path.extname(String(file.filename || '')).toLowerCase();
 
-  if (IMAGE_MIME_EXT[mime] || ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(origExt)) {
+  if (allowImage && (IMAGE_MIME_EXT[mime] || ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(origExt))) {
     const ext = IMAGE_MIME_EXT[mime] || (origExt === '.jpeg' ? '.jpg' : origExt);
     if (!hasValidMagicBytes(file.data, ext)) {
       return { error: 'Invalid or corrupted image file' };
@@ -108,7 +123,7 @@ function validateMediaFile(file, { allowVideo = true, allowAudio = false } = {})
     return { mediaType: 'video', ext };
   }
 
-  if (allowAudio && (AUDIO_MIME_EXT[mime] || ['.ogg', '.m4a', '.mp3'].includes(origExt))) {
+  if (allowAudio && (AUDIO_MIME_EXT[mime] || ['.ogg', '.m4a', '.mp3', '.wav', '.aac'].includes(origExt))) {
     const ext = AUDIO_MIME_EXT[mime] || origExt;
     if (!hasValidMagicBytes(file.data, ext)) {
       return { error: 'Invalid or corrupted audio file' };
@@ -116,7 +131,13 @@ function validateMediaFile(file, { allowVideo = true, allowAudio = false } = {})
     return { mediaType: 'audio', ext };
   }
 
-  return { error: allowVideo ? 'Unsupported file format. Use JPG, PNG, WebP, GIF, MP4, or WebM.' : 'Unsupported image format. Use JPG, PNG, WebP, or GIF.' };
+  return {
+    error: allowAudio && !allowImage && !allowVideo
+      ? 'Unsupported audio format. Use MP3, M4A, OGG, WAV, or AAC.'
+      : allowVideo
+      ? 'Unsupported file format. Use JPG, PNG, WebP, GIF, MP4, or WebM.'
+      : 'Unsupported image format. Use JPG, PNG, WebP, or GIF.',
+  };
 }
 
 module.exports = {

@@ -49,6 +49,10 @@ function createDatabase(dbPath) {
       media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video')),
       caption TEXT NOT NULL DEFAULT '',
       location TEXT NOT NULL DEFAULT '',
+      music_title TEXT NOT NULL DEFAULT '',
+      music_artist TEXT NOT NULL DEFAULT '',
+      music_url TEXT NOT NULL DEFAULT '',
+      music_start INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
@@ -116,6 +120,10 @@ function createDatabase(dbPath) {
       media_url TEXT NOT NULL,
       media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video')),
       caption_text TEXT NOT NULL DEFAULT '',
+      music_title TEXT NOT NULL DEFAULT '',
+      music_artist TEXT NOT NULL DEFAULT '',
+      music_url TEXT NOT NULL DEFAULT '',
+      music_start INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -255,6 +263,20 @@ function createDatabase(dbPath) {
   }
   if (!hasColumn(db, 'messages', 'is_vanish')) {
     db.exec('ALTER TABLE messages ADD COLUMN is_vanish INTEGER NOT NULL DEFAULT 0');
+  }
+  for (const tbl of ['posts', 'stories']) {
+    if (!hasColumn(db, tbl, 'music_title')) {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN music_title TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!hasColumn(db, tbl, 'music_artist')) {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN music_artist TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!hasColumn(db, tbl, 'music_url')) {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN music_url TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!hasColumn(db, tbl, 'music_start')) {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN music_start INTEGER NOT NULL DEFAULT 0`);
+    }
   }
 
   db.exec(`

@@ -1,0 +1,82 @@
+[
+  {
+    "id": "golden_lofi",
+    "title": "Golden Hour Lo-Fi",
+    "artist": "PixGram Beats",
+    "genre": "Chill",
+    "duration": 16,
+    "url": "/music/golden_lofi.mp3"
+  },
+  {
+    "id": "desi_beat",
+    "title": "Desi Beat Drop",
+    "artist": "DJ Gabhana",
+    "genre": "Desi / Punjabi",
+    "duration": 16,
+    "url": "/music/desi_beat.mp3"
+  },
+  {
+    "id": "mumbai_rain",
+    "title": "Mumbai Rain Piano",
+    "artist": "Aarav Keys",
+    "genre": "Romantic",
+    "duration": 16,
+    "url": "/music/mumbai_rain.mp3"
+  },
+  {
+    "id": "midnight_synth",
+    "title": "Midnight Neon Drive",
+    "artist": "Cyber Pulse",
+    "genre": "Synthwave",
+    "duration": 16,
+    "url": "/music/midnight_synth.mp3"
+  },
+  {
+    "id": "sunset_travel",
+    "title": "Mountain Road Breeze",
+    "artist": "Wander Vibes",
+    "genre": "Travel",
+    "duration": 16,
+    "url": "/music/sunset_travel.mp3"
+  },
+  {
+    "id": "phonk_gym",
+    "title": "Iron Power Phonk",
+    "artist": "Beast Mode",
+    "genre": "Gym / Hype",
+    "duration": 16,
+    "url": "/music/phonk_gym.mp3"
+  },
+  {
+    "id": "sufi_flute",
+    "title": "Sufi Morning Flute",
+    "artist": "Ruhaniyat",
+    "genre": "Peaceful",
+    "duration": 16,
+    "url": "/music/sufi_flute.mp3"
+  },
+  {
+    "id": "street_hiphop",
+    "title": "Street Groove 95",
+    "artist": "Urban Flow",
+    "genre": "Hip-Hop",
+    "duration": 16,
+    "url": "/music/street_hiphop.mp3"
+  },
+  {
+    "id": "beach_pop",
+    "title": "Goa Sunset Pop",
+    "artist": "Tropic Sun",
+    "genre": "Vlog / Happy",
+    "duration": 16,
+    "url": "/music/beach_pop.mp3"
+  },
+  {
+    "id": "cafe_jazz",
+    "title": "Espresso Morning",
+    "artist": "Cafe Trio",
+    "genre": "Aesthetic",
+    "duration": 16,
+    "url": "/music/cafe_jazz.mp3"
+  }
+]

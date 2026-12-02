@@ -16,6 +16,11 @@ import {
   openPostMenuModal,
   openSharePostModal,
 } from './modals.js';
+import {
+  bindAudioFocusListener,
+  claimAudioFocus,
+  setupTrackAudio,
+} from './musicPicker.js';
 
 export function createPostCard(post, { onDelete } = {}) {
   const isOwner = store.user && store.user.id === post.user_id;
@@ -27,6 +32,64 @@ export function createPostCard(post, { onDelete } = {}) {
   const likesText = h('div', { className: 'post-likes' });
   const captionBox = h('div', { className: 'post-caption' });
   const locationSpan = h('span', { className: 'post-location' }, post.location || '');
+
+  let trackAudio = null;
+  let musicMetaBtn = null;
+  let musicMuteBtn = null;
+  let musicDiscSpan = null;
+
+  function syncMusicPill(isPlaying) {
+    if (musicMuteBtn) {
+      musicMuteBtn.innerHTML = '';
+      musicMuteBtn.appendChild(isPlaying ? icons.volumeOn(16) : icons.volumeOff(16));
+    }
+    if (musicDiscSpan) {
+      musicDiscSpan.classList.toggle('spinning', isPlaying);
+    }
+  }
+
+  function togglePostMusic(e) {
+    if (e) e.stopPropagation();
+    if (!trackAudio) return;
+    if (trackAudio.paused) {
+      claimAudioFocus(trackAudio);
+      trackAudio
+        .play()
+        .then(() => syncMusicPill(true))
+        .catch(() => showToast('Tap again to play audio', true));
+    } else {
+      trackAudio.pause();
+      syncMusicPill(false);
+    }
+  }
+
+  if (post.music?.url) {
+    trackAudio = setupTrackAudio(post.music.url, post.music.start);
+    musicDiscSpan = h('span', { className: 'music-disc' }, icons.music(12));
+    musicMetaBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'post-music-meta',
+        title: 'Tap to play or pause song',
+        onClick: togglePostMusic,
+      },
+      musicDiscSpan,
+      h('span', {}, `${post.music.title} • ${post.music.artist}`)
+    );
+    musicMuteBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'video-mute-pill',
+        ariaLabel: 'Toggle song audio',
+        onClick: togglePostMusic,
+      },
+      icons.volumeOff(16)
+    );
+    bindAudioFocusListener(trackAudio, () => syncMusicPill(false));
+    trackAudio.addEventListener('pause', () => syncMusicPill(false));
+  }
   const likeBtn = h('button', {
     type: 'button',
     className: `action-icon-btn${post.is_liked ? ' liked' : ''}`,
@@ -227,21 +290,23 @@ export function createPostCard(post, { onDelete } = {}) {
         playsInline: true,
         preload: 'metadata',
       });
-      const muteBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'video-mute-pill',
-          ariaLabel: 'Toggle sound',
-          onClick: (e) => {
-            e.stopPropagation();
-            videoEl.muted = !videoEl.muted;
-            muteBtn.innerHTML = '';
-            muteBtn.appendChild(videoEl.muted ? icons.volumeOff(16) : icons.volumeOn(16));
-          },
-        },
-        icons.volumeOff(16)
-      );
+      const muteBtn = !trackAudio
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'video-mute-pill',
+              ariaLabel: 'Toggle sound',
+              onClick: (e) => {
+                e.stopPropagation();
+                videoEl.muted = !videoEl.muted;
+                muteBtn.innerHTML = '';
+                muteBtn.appendChild(videoEl.muted ? icons.volumeOff(16) : icons.volumeOn(16));
+              },
+            },
+            icons.volumeOff(16)
+          )
+        : null;
 
       let lastTap = 0;
       videoEl.addEventListener('click', () => {
@@ -364,8 +429,30 @@ export function createPostCard(post, { onDelete } = {}) {
     counterPill,
     prevArrow,
     nextArrow,
+    musicMuteBtn,
     heartBurst
   );
+
+  if (trackAudio) {
+    trackAudio.addEventListener('timeupdate', () => {
+      if (!mediaWrap.isConnected && !trackAudio.paused) {
+        trackAudio.pause();
+      }
+    });
+    if ('IntersectionObserver' in window) {
+      const musicObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting && !trackAudio.paused) {
+              trackAudio.pause();
+            }
+          }
+        },
+        { threshold: 0.45 }
+      );
+      musicObserver.observe(mediaWrap);
+    }
+  }
 
   // Inline comment composer
   const commentInput = h('input', {
@@ -435,7 +522,8 @@ export function createPostCard(post, { onDelete } = {}) {
             renderUsernameLabel(post.author, openProfile),
             followInlineBtn
           ),
-          locationSpan
+          locationSpan,
+          musicMetaBtn
         )
       ),
       moreBtn

@@ -9,6 +9,7 @@ const {
   readMultipartForm,
 } = require('../utils/http');
 const { sanitizeText, validateMediaFile } = require('../utils/validate');
+const { resolveMusicFields } = require('./music');
 const {
   requireAuth,
   createNotification,
@@ -99,6 +100,7 @@ async function handlePostRoutes(ctx) {
 
     const caption = sanitizeText(fields.caption, 2200);
     const location = sanitizeText(fields.location, 100);
+    const music = resolveMusicFields(fields, files, config);
 
     fs.mkdirSync(config.uploadDir, { recursive: true });
     const savedItems = [];
@@ -114,10 +116,21 @@ async function handlePostRoutes(ctx) {
     const now = Date.now();
     const info = db
       .prepare(
-        `INSERT INTO posts (user_id, media_url, media_type, caption, location, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO posts (user_id, media_url, media_type, caption, location, music_title, music_artist, music_url, music_start, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(me.id, savedItems[0].mediaUrl, savedItems[0].mediaType, caption, location, now);
+      .run(
+        me.id,
+        savedItems[0].mediaUrl,
+        savedItems[0].mediaType,
+        caption,
+        location,
+        music.musicTitle,
+        music.musicArtist,
+        music.musicUrl,
+        music.musicStart,
+        now
+      );
 
     const postId = Number(info.lastInsertRowid);
     const insertMedia = db.prepare(
@@ -218,7 +231,11 @@ async function handlePostRoutes(ctx) {
     const mediaItems = toPlainAll(
       db.prepare('SELECT media_url FROM post_media WHERE post_id = ?').all(postId)
     );
-    const urlsToRemove = new Set([postRow.media_url, ...mediaItems.map((m) => m.media_url)]);
+    const urlsToRemove = new Set([
+      postRow.media_url,
+      postRow.music_url,
+      ...mediaItems.map((m) => m.media_url),
+    ]);
     db.prepare('DELETE FROM posts WHERE id = ?').run(postId);
     for (const url of urlsToRemove) {
       if (url && url.startsWith('/uploads/')) {
