@@ -1,0 +1,22 @@
+User-agent: *
+Disallow: /owner
+Disallow: /owner-download
+Disallow: /api/owner
+Disallow: /api/auth/
+Disallow: /api/messages
+Disallow: /api/notifications
+
+User-agent: GPTBot
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /

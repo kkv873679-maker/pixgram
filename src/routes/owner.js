@@ -13,9 +13,18 @@ const {
   getOwnerSetting,
   setOwnerSetting,
   getOwnerSigningSecret,
+  encryptForOwner,
+  decryptForOwner,
   getEffectiveOtpConfig,
   getOtpSettingsSummary,
 } = require('../utils/ownerCrypto');
+const {
+  getClientIp,
+  isWeakOwnerSecret,
+  generateTotpSecret,
+  verifyTotp,
+  buildOtpAuthUri,
+} = require('../utils/security');
 const { isValidEmail, normalizePhone, isValidPhone } = require('../utils/validate');
 const { hasEmailProvider, sendPasswordResetEmail } = require('../utils/mailer');
 const { hasSmsProvider, sendPasswordResetSms } = require('../utils/sms');
@@ -50,11 +59,24 @@ function sha256Equal(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-function getClientIp(req) {
-  const fwd = String(req.headers['x-forwarded-for'] || '')
-    .split(',')[0]
-    .trim();
-  return fwd || req.socket?.remoteAddress || 'local';
+function getOwnerTokenVersion(db) {
+  return Number(getOwnerSetting(db, 'owner_token_version') || 1);
+}
+
+function rotateOwnerTokenVersion(db) {
+  const nextVer = getOwnerTokenVersion(db) + 1;
+  setOwnerSetting(db, 'owner_token_version', String(nextVer));
+  return nextVer;
+}
+
+function getTotpState(db, config) {
+  const enabled = getOwnerSetting(db, 'totp_enabled') === '1';
+  const secretEnc = getOwnerSetting(db, 'totp_secret_enc');
+  const secret = secretEnc ? decryptForOwner(db, config, secretEnc) : '';
+  return {
+    enabled: enabled && Boolean(secret),
+    secret,
+  };
 }
 
 function getPinConfigState(db, config) {
@@ -88,6 +110,7 @@ function signScopedToken(db, config, role = 'owner', ttlMs = OWNER_TOKEN_TTL_MS)
   const payload = Buffer.from(
     JSON.stringify({
       role,
+      ver: getOwnerTokenVersion(db),
       iat: now,
       exp: now + ttlMs,
     }),
@@ -112,7 +135,13 @@ function verifyScopedToken(db, config, token, expectedRole = 'owner') {
 
   try {
     const parsed = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8'));
-    return parsed?.role === expectedRole && Number(parsed.exp) > Date.now();
+    if (parsed?.role !== expectedRole || Number(parsed.exp) <= Date.now()) {
+      return false;
+    }
+    if (expectedRole === 'owner') {
+      return Number(parsed.ver || 1) === getOwnerTokenVersion(db);
+    }
+    return true;
   } catch {
     return false;
   }
@@ -175,6 +204,12 @@ function validatePinFormat(rawPin) {
   const pin = String(rawPin || '').trim();
   if (pin.length < 4 || pin.length > 32) {
     throw new HttpError(400, 'PIN must be between 4 and 32 characters');
+  }
+  if (isWeakOwnerSecret(pin)) {
+    throw new HttpError(
+      400,
+      'PIN/Code is too weak or easy to guess (avoid 123456, 0000, repeated or sequential digits).'
+    );
   }
   return pin;
 }
@@ -320,11 +355,13 @@ function getOwnerStatsPayload(db, config, githubStats) {
   const githubApkDownloads = Number(githubStats?.totalApkDownloads || 0);
   const effConfig = getEffectiveOtpConfig(db, config);
   const dlCodeState = getDownloadCodeState(db, config);
+  const totpState = getTotpState(db, config);
 
   return {
     ok: true,
     appVersion: '5.0.01',
     generatedAt: new Date().toISOString(),
+    totpEnabled: totpState.enabled,
     emailConfigured: hasEmailProvider(effConfig),
     smsConfigured: hasSmsProvider(effConfig),
     downloadCodeCustom: dlCodeState.customConfigured,
@@ -389,12 +426,14 @@ async function handleOwnerRoutes(ctx) {
   if (method === 'GET' && pathOnly === '/api/owner/status') {
     const pinState = getPinConfigState(db, config);
     const dlState = getDownloadCodeState(db, config);
+    const totpState = getTotpState(db, config);
     sendJson(res, 200, {
       ok: true,
       appVersion: '5.0.01',
       authenticated: isOwnerAuthenticated(req, db, config),
       needsSetup: !pinState.configured,
       pinSource: pinState.source,
+      totpEnabled: totpState.enabled,
       downloadProtected: pinState.configured || dlState.customConfigured,
       downloadCodeCustom: dlState.customConfigured,
       vaultConfigured: Boolean(config.vaultToken),
@@ -447,7 +486,7 @@ async function handleOwnerRoutes(ctx) {
     }
 
     const body = await readJsonBody(req);
-    if (!verifyOwnerPin(db, config, body.pin)) {
+    const recordFailureAndThrow = (msg) => {
       const prevCount = record && record.lockedUntil <= now ? record.count : 0;
       const nextCount = prevCount + 1;
       if (nextCount >= MAX_FAILED_ATTEMPTS) {
@@ -455,7 +494,22 @@ async function handleOwnerRoutes(ctx) {
       } else {
         failedLoginMap.set(clientIp, { count: nextCount, lockedUntil: 0 });
       }
-      throw new HttpError(401, 'Wrong Owner PIN.');
+      throw new HttpError(401, msg);
+    };
+
+    if (!verifyOwnerPin(db, config, body.pin)) {
+      recordFailureAndThrow('Wrong Owner PIN.');
+    }
+
+    const totpState = getTotpState(db, config);
+    if (totpState.enabled) {
+      const totpCode = String(body.totpCode || body.otp || '').trim();
+      if (!totpCode) {
+        recordFailureAndThrow('6-digit Authenticator 2FA code required.');
+      }
+      if (!verifyTotp(totpState.secret, totpCode)) {
+        recordFailureAndThrow('Invalid 6-digit Authenticator 2FA code.');
+      }
     }
 
     failedLoginMap.delete(clientIp);
@@ -476,11 +530,17 @@ async function handleOwnerRoutes(ctx) {
     return true;
   }
 
-  if (method === 'POST' && pathOnly === '/api/owner/logout') {
+  if (method === 'POST' && (pathOnly === '/api/owner/logout' || pathOnly === '/api/owner/logout-all')) {
+    if (pathOnly === '/api/owner/logout-all' || isOwnerAuthenticated(req, db, config)) {
+      if (pathOnly === '/api/owner/logout-all') {
+        requireOwnerAuth(req, db, config);
+      }
+      rotateOwnerTokenVersion(db);
+    }
     sendJson(
       res,
       200,
-      { ok: true },
+      { ok: true, revoked: true },
       { 'Set-Cookie': buildClearCookie(config.ownerCookieName || 'pg_owner_session', ctx.isSecure) }
     );
     return true;
@@ -498,8 +558,99 @@ async function handleOwnerRoutes(ctx) {
     }
     const nextPin = validatePinFormat(body.newPin);
     setOwnerSetting(db, 'pin_hash', hashPassword(nextPin));
+    rotateOwnerTokenVersion(db);
+    const token = signOwnerToken(db, config);
     scheduleVaultSync(db, config);
-    sendJson(res, 200, { ok: true });
+    sendJson(
+      res,
+      200,
+      { ok: true, token },
+      {
+        'Set-Cookie': buildSessionCookie(
+          config.ownerCookieName || 'pg_owner_session',
+          token,
+          Math.floor(OWNER_TOKEN_TTL_MS / 1000),
+          ctx.isSecure
+        ),
+      }
+    );
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/owner/totp/setup') {
+    requireOwnerAuth(req, db, config);
+    const secret = generateTotpSecret();
+    setOwnerSetting(db, 'totp_pending_secret_enc', encryptForOwner(db, config, secret));
+    sendJson(res, 200, {
+      ok: true,
+      secret,
+      otpauthUri: buildOtpAuthUri({ secret, label: 'Owner', issuer: 'PixGram Owner' }),
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/owner/totp/enable') {
+    requireOwnerAuth(req, db, config);
+    const body = await readJsonBody(req);
+    const pendingEnc = getOwnerSetting(db, 'totp_pending_secret_enc');
+    const pendingSecret = pendingEnc ? decryptForOwner(db, config, pendingEnc) : '';
+    if (!pendingSecret) {
+      throw new HttpError(400, 'Start Authenticator setup first.');
+    }
+    if (!verifyTotp(pendingSecret, body.code || body.totpCode)) {
+      throw new HttpError(401, 'Invalid 6-digit Authenticator code. Please check phone time and retry.');
+    }
+    setOwnerSetting(db, 'totp_secret_enc', encryptForOwner(db, config, pendingSecret));
+    setOwnerSetting(db, 'totp_enabled', '1');
+    setOwnerSetting(db, 'totp_pending_secret_enc', '');
+    rotateOwnerTokenVersion(db);
+    const token = signOwnerToken(db, config);
+    scheduleVaultSync(db, config);
+    sendJson(
+      res,
+      200,
+      { ok: true, totpEnabled: true, token },
+      {
+        'Set-Cookie': buildSessionCookie(
+          config.ownerCookieName || 'pg_owner_session',
+          token,
+          Math.floor(OWNER_TOKEN_TTL_MS / 1000),
+          ctx.isSecure
+        ),
+      }
+    );
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/owner/totp/disable') {
+    requireOwnerAuth(req, db, config);
+    const body = await readJsonBody(req);
+    if (!verifyOwnerPin(db, config, body.pin)) {
+      throw new HttpError(401, 'Current Owner PIN is required to disable 2FA.');
+    }
+    const totpState = getTotpState(db, config);
+    if (totpState.enabled && !verifyTotp(totpState.secret, body.code || body.totpCode)) {
+      throw new HttpError(401, 'Valid 6-digit Authenticator code is required to disable 2FA.');
+    }
+    setOwnerSetting(db, 'totp_enabled', '0');
+    setOwnerSetting(db, 'totp_secret_enc', '');
+    setOwnerSetting(db, 'totp_pending_secret_enc', '');
+    rotateOwnerTokenVersion(db);
+    const token = signOwnerToken(db, config);
+    scheduleVaultSync(db, config);
+    sendJson(
+      res,
+      200,
+      { ok: true, totpEnabled: false, token },
+      {
+        'Set-Cookie': buildSessionCookie(
+          config.ownerCookieName || 'pg_owner_session',
+          token,
+          Math.floor(OWNER_TOKEN_TTL_MS / 1000),
+          ctx.isSecure
+        ),
+      }
+    );
     return true;
   }
 
@@ -714,14 +865,29 @@ async function handleOwnerRoutes(ctx) {
     }
 
     const body = await readJsonBody(req);
-    if (!verifyDownloadGateCode(db, config, body.code)) {
+    const recordDlFailureAndThrow = (msg) => {
       const prevCount = record && record.lockedUntil <= now ? record.count : 0;
       const nextCount = prevCount + 1;
       failedMap.set(clientIp, {
         count: nextCount,
         lockedUntil: nextCount >= MAX_FAILED_ATTEMPTS ? now + LOCKOUT_MS : 0,
       });
-      throw new HttpError(401, 'Wrong Download Code!');
+      throw new HttpError(401, msg);
+    };
+
+    if (!verifyDownloadGateCode(db, config, body.code)) {
+      recordDlFailureAndThrow('Wrong Download Code!');
+    }
+
+    const totpState = getTotpState(db, config);
+    if (totpState.enabled) {
+      const totpCode = String(body.totpCode || body.otp || '').trim();
+      if (!totpCode) {
+        recordDlFailureAndThrow('6-digit Authenticator 2FA code required.');
+      }
+      if (!verifyTotp(totpState.secret, totpCode)) {
+        recordDlFailureAndThrow('Invalid 6-digit Authenticator 2FA code.');
+      }
     }
 
     failedMap.delete(clientIp);

@@ -22,6 +22,11 @@ const { handleAiRoutes } = require('./routes/ai');
 const { handleMusicRoutes } = require('./routes/music');
 const { handleOwnerRoutes, recordAppDownload } = require('./routes/owner');
 const { restoreVaultFromGitHub } = require('./utils/vault');
+const {
+  getClientIp,
+  enforceRateLimit,
+  isScannerProbePath,
+} = require('./utils/security');
 const pkg = require('../package.json');
 
 const APP_VERSION = String(pkg.version || '5.0.01');
@@ -73,6 +78,53 @@ function createApp(overrides = {}) {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   }
 
+  function applySecurityHeaders(req, res, pathOnly) {
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const isSecure =
+      config.cookieSecure === 'true' ||
+      (config.cookieSecure === 'auto' && proto === 'https');
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=()');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    if (isSecure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+
+    const isOwnerArea =
+      pathOnly === '/owner' ||
+      pathOnly === '/owner/' ||
+      pathOnly === '/owner-download' ||
+      pathOnly === '/owner-download/' ||
+      pathOnly.startsWith('/api/owner');
+
+    if (isOwnerArea) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      );
+      return isSecure;
+    }
+
+    if (pathOnly.startsWith('/uploads/')) {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+      );
+      return isSecure;
+    }
+
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: wss: ws:; frame-src 'self' https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    );
+    return isSecure;
+  }
+
   async function handleRequest(req, res) {
     const method = (req.method || 'GET').toUpperCase();
     const parsedUrl = new URL(req.url || '/', 'http://localhost');
@@ -80,10 +132,17 @@ function createApp(overrides = {}) {
     const query = parsedUrl.searchParams;
 
     applyCorsHeaders(req, res);
+    const reqIsSecure = applySecurityHeaders(req, res, pathOnly);
 
     if (method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
+      return;
+    }
+
+    if (isScannerProbePath(pathOnly)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
       return;
     }
 
@@ -114,6 +173,14 @@ function createApp(overrides = {}) {
     }
 
     if (pathOnly.startsWith('/api/')) {
+      enforceRateLimit(
+        db,
+        `api:${getClientIp(req)}`,
+        overrides.rateLimitPerMin || 400,
+        60_000,
+        'API rate limit exceeded'
+      );
+
       const cookies = parseCookies(req.headers.cookie);
       const sessionToken = cookies[config.cookieName] || null;
       const user = getSessionUser(db, sessionToken);
@@ -128,10 +195,7 @@ function createApp(overrides = {}) {
           }
         }
       }
-      const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-      const isSecure =
-        config.cookieSecure === 'true' ||
-        (config.cookieSecure === 'auto' && proto === 'https');
+      const isSecure = reqIsSecure;
 
       const ctx = {
         req,
@@ -159,13 +223,13 @@ function createApp(overrides = {}) {
     }
 
     if (pathOnly === '/owner' || pathOnly === '/owner/') {
-      if (serveFileWithRanges(req, res, path.join(config.publicDir, 'owner.html'))) {
+      if (serveFileWithRanges(req, res, path.join(config.publicDir, 'owner.html'), { noStore: true })) {
         return;
       }
     }
 
     if (pathOnly === '/owner-download' || pathOnly === '/owner-download/') {
-      if (serveFileWithRanges(req, res, path.join(config.publicDir, 'owner-download.html'))) {
+      if (serveFileWithRanges(req, res, path.join(config.publicDir, 'owner-download.html'), { noStore: true })) {
         return;
       }
     }

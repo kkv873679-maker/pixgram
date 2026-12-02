@@ -278,7 +278,7 @@
       <div class="actions">
         <a class="btn" href="/">← Open PixGram</a>
         <button id="btnRefresh" class="hidden" type="button">↻ Refresh</button>
-        <button id="btnLogout" class="btn-danger hidden" type="button">Lock Panel</button>
+        <button id="btnLogout" class="btn-danger hidden" type="button">🔒 Lock &amp; Kill Sessions</button>
       </div>
     </div>
 
@@ -293,6 +293,9 @@
         <div class="input-row">
           <input id="pinInput" type="password" autocomplete="current-password" placeholder="Enter Owner PIN (4+ chars)" required minlength="4" maxlength="32" />
           <button type="button" id="togglePinBtn" title="Show/Hide PIN">👁</button>
+        </div>
+        <div id="totpGateRow" class="hidden" style="margin-bottom:10px;">
+          <input id="totpGateInput" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6-digit Authenticator 2FA Code" style="width:100%;" />
         </div>
         <button id="pinSubmitBtn" class="btn-primary" style="width:100%; justify-content:center;" type="submit">Unlock Owner Server</button>
       </form>
@@ -499,6 +502,39 @@
             <div id="ghReleasesBox" class="stack muted">Loading GitHub release stats...</div>
           </div>
 
+          <div id="totpPanel" class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Authenticator App 2FA (Optional)</h2>
+              <span id="totpStatusPill" class="pill">2FA: OFF</span>
+            </div>
+            <p class="muted" style="margin-top:0;">
+              Google Authenticator / Aegis joda toh koi aapka PIN jaan kar bhi login ya APK download nahi kar payega.
+            </p>
+            <div id="totpOffBox" class="stack">
+              <button id="btnStartTotpSetup" class="btn-primary" type="button">Generate 2FA Secret Key</button>
+              <div id="totpSecretWrap" class="hidden stack" style="background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:10px;">
+                <div class="muted">1. Copy this secret key into Google Authenticator (Time-based / TOTP):</div>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                  <code id="totpSecretCode" style="word-break:break-all; font-size:0.9rem; color:#86efac;"></code>
+                  <button id="btnCopyTotpSecret" type="button">Copy Key</button>
+                </div>
+                <a id="totpUriLink" class="btn" href="#">Open Authenticator App</a>
+                <form id="totpEnableForm" class="row-wrap" style="margin-top:4px;">
+                  <input id="totpEnableInput" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code from app" required style="flex:1;" />
+                  <button type="submit" class="btn-green">Verify &amp; Enable 2FA</button>
+                </form>
+              </div>
+            </div>
+            <form id="totpDisableForm" class="stack hidden">
+              <div class="muted">2FA ON hai. Band karne ke liye current Owner PIN aur 6-digit Authenticator code daalein:</div>
+              <input id="totpDisablePin" type="password" placeholder="Owner PIN" required />
+              <div class="row-wrap">
+                <input id="totpDisableCode" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit 2FA code" required style="flex:1;" />
+                <button type="submit" class="btn-danger">Disable 2FA</button>
+              </div>
+            </form>
+          </div>
+
           <div id="changePinPanel" class="panel hidden">
             <div class="panel-header">
               <h2 class="panel-title">Change Owner PIN</h2>
@@ -593,6 +629,15 @@
       else sessionStorage.removeItem('pg_owner_token');
     }
 
+    function safeAvatarUrl(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (/^\/[^/]/.test(s)) return s;
+      if (/^https?:\/\//i.test(s)) return s;
+      if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(s)) return s;
+      return '';
+    }
+
     function renderUsers() {
       const users = state.stats?.users || [];
       const q = ($('userSearchInput').value || '').trim().toLowerCase();
@@ -614,8 +659,9 @@
 
       tbody.innerHTML = filtered.map((u) => {
         const initial = esc((u.username || '?').slice(0, 1).toUpperCase());
-        const avatarHtml = u.avatar_url && !u.avatar_url.endsWith('avatar_default.png')
-          ? `<img src="${esc(u.avatar_url)}" alt="" />`
+        const cleanAvatar = safeAvatarUrl(u.avatar_url);
+        const avatarHtml = cleanAvatar && !cleanAvatar.endsWith('avatar_default.png')
+          ? `<img src="${esc(cleanAvatar)}" alt="" />`
           : initial;
         const badges = [
           u.is_verified ? '<span class="pill pill-blue">Verified</span>' : '',
@@ -683,6 +729,13 @@
       if (otp.fast2smsRoute) $('selFast2SmsRoute').value = otp.fast2smsRoute;
 
       $('dlGateStatusPill').textContent = data.downloadCodeCustom ? 'Custom Code Set' : 'Protected by Owner PIN';
+
+      const totpOn = Boolean(data.totpEnabled);
+      $('totpStatusPill').textContent = totpOn ? '2FA: ON (Protected)' : '2FA: OFF';
+      $('totpStatusPill').className = totpOn ? 'pill pill-green' : 'pill';
+      $('totpOffBox').classList.toggle('hidden', totpOn);
+      $('totpDisableForm').classList.toggle('hidden', !totpOn);
+      if (totpOn) $('totpSecretWrap').classList.add('hidden');
 
       const byFile = (data.downloadsByFile || []).map((f) => `${f.filename}: ${f.count}`).join(' | ');
       $('serverDlByFile').textContent = byFile || 'No direct server downloads yet';
@@ -754,10 +807,16 @@
         $('gateTitle').textContent = 'Create Your Owner PIN';
         $('gateSubtitle').textContent = 'Pehli baar setup: ek secret PIN banao (4+ digits/chars). Yahi PIN aapke Owner Server aur old IDs vault ko lock rakhega.';
         $('pinSubmitBtn').textContent = 'Set Owner PIN & Enter';
+        $('totpGateRow').classList.add('hidden');
+        $('totpGateInput').required = false;
       } else {
-        $('gateTitle').textContent = 'Owner PIN Required';
-        $('gateSubtitle').textContent = 'Sirf PixGram owner is private server ko unlock kar sakta hai.';
+        $('gateTitle').textContent = status.totpEnabled ? 'Owner PIN + 2FA Required' : 'Owner PIN Required';
+        $('gateSubtitle').textContent = status.totpEnabled
+          ? 'Owner PIN aur apna Google Authenticator 6-digit code dono daalein.'
+          : 'Sirf PixGram owner is private server ko unlock kar sakta hai.';
         $('pinSubmitBtn').textContent = 'Unlock Owner Server';
+        $('totpGateRow').classList.toggle('hidden', !status.totpEnabled);
+        $('totpGateInput').required = Boolean(status.totpEnabled);
       }
     }
 
@@ -770,16 +829,19 @@
       e.preventDefault();
       showGateAlert('');
       const pin = $('pinInput').value.trim();
+      const totpCode = $('totpGateInput').value.trim();
       const btn = $('pinSubmitBtn');
       btn.disabled = true;
       try {
         const endpoint = state.status?.needsSetup ? '/api/owner/setup-pin' : '/api/owner/login';
+        const payload = state.status?.needsSetup ? { pin } : { pin, totpCode };
         const res = await api(endpoint, {
           method: 'POST',
-          body: JSON.stringify({ pin }),
+          body: JSON.stringify(payload),
         });
         if (res.token) setToken(res.token);
         $('pinInput').value = '';
+        $('totpGateInput').value = '';
         await init();
       } catch (err) {
         showGateAlert(err.message, 'err');
@@ -905,20 +967,89 @@
       }
     });
 
+    $('btnStartTotpSetup').addEventListener('click', async () => {
+      showGlobalAlert('');
+      try {
+        const res = await api('/api/owner/totp/setup', { method: 'POST', body: '{}' });
+        $('totpSecretCode').textContent = res.secret || '';
+        const link = $('totpUriLink');
+        if (res.otpauthUri && res.otpauthUri.startsWith('otpauth://totp/')) {
+          link.href = res.otpauthUri;
+          link.classList.remove('hidden');
+        } else {
+          link.classList.add('hidden');
+        }
+        $('totpSecretWrap').classList.remove('hidden');
+        $('totpEnableInput').focus();
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      }
+    });
+
+    $('btnCopyTotpSecret').addEventListener('click', async () => {
+      const secret = $('totpSecretCode').textContent || '';
+      if (!secret) return;
+      try {
+        await navigator.clipboard.writeText(secret);
+        showGlobalAlert('2FA Secret Key copied! Google Authenticator me paste karein.', 'ok');
+      } catch {
+        showGlobalAlert('Manual copy karein: ' + secret, 'warn');
+      }
+    });
+
+    $('totpEnableForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showGlobalAlert('');
+      try {
+        const res = await api('/api/owner/totp/enable', {
+          method: 'POST',
+          body: JSON.stringify({ code: $('totpEnableInput').value.trim() }),
+        });
+        if (res.token) setToken(res.token);
+        $('totpEnableInput').value = '';
+        await loadDashboard();
+        showGlobalAlert('Authenticator 2FA ON ho gaya! Purane tokens kill kar diye gaye hain.', 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      }
+    });
+
+    $('totpDisableForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showGlobalAlert('');
+      try {
+        const res = await api('/api/owner/totp/disable', {
+          method: 'POST',
+          body: JSON.stringify({
+            pin: $('totpDisablePin').value.trim(),
+            code: $('totpDisableCode').value.trim(),
+          }),
+        });
+        if (res.token) setToken(res.token);
+        $('totpDisablePin').value = '';
+        $('totpDisableCode').value = '';
+        await loadDashboard();
+        showGlobalAlert('Authenticator 2FA OFF kar diya gaya.', 'warn');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      }
+    });
+
     $('changePinForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       showGlobalAlert('');
       try {
-        await api('/api/owner/change-pin', {
+        const res = await api('/api/owner/change-pin', {
           method: 'POST',
           body: JSON.stringify({
             currentPin: $('curPinInput').value.trim(),
             newPin: $('newPinInput').value.trim(),
           }),
         });
+        if (res.token) setToken(res.token);
         $('curPinInput').value = '';
         $('newPinInput').value = '';
-        showGlobalAlert('Owner PIN updated successfully!', 'ok');
+        showGlobalAlert('Owner PIN updated & old stolen tokens killed!', 'ok');
       } catch (err) {
         showGlobalAlert(err.message, 'err');
       }

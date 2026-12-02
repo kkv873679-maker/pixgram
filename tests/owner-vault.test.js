@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const { createApp } = require('../src/app');
 const { createOwnerServerApp } = require('../owner-server');
+const { generateTotpCode } = require('../src/utils/security');
 
 async function startTestServer(serverOrHandler) {
   const server =
@@ -116,7 +117,7 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
 
       const setupRes = await client.req('/api/owner/setup-pin', {
         method: 'POST',
-        json: { pin: '987654' },
+        json: { pin: '748291' },
       });
       assert.equal(setupRes.status, 201);
       assert.ok(setupRes.data.token);
@@ -146,7 +147,7 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       }
       const locked = await client.req('/api/owner/login', {
         method: 'POST',
-        json: { pin: '987654' },
+        json: { pin: '748291' },
       });
       assert.equal(locked.status, 429);
     } finally {
@@ -783,6 +784,199 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       });
       assert.equal(viaCustom.status, 200);
       assert.ok(viaCustom.data.downloadUrl.includes('dlToken='));
+    } finally {
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces security headers, scanner blocking, weak-PIN rejection, token kill-switch, brute-force locks, and TOTP 2FA lifecycle', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-sec-harden-'));
+    const app = createApp({ dataDir: tmpDir, seed: false, autoRestore: false });
+    const srv = await startTestServer(app.server);
+
+    try {
+      const guest = new HttpClient(srv.baseUrl);
+
+      // 1. Security headers + robots.txt + scanner probe blocking
+      const homeRes = await guest.req('/');
+      assert.equal(homeRes.status, 200);
+      assert.equal(homeRes.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(homeRes.headers.get('x-frame-options'), 'DENY');
+      assert.equal(homeRes.headers.get('referrer-policy'), 'no-referrer');
+      const homeCsp = homeRes.headers.get('content-security-policy') || '';
+      assert.match(homeCsp, /frame-ancestors 'none'/);
+      assert.doesNotMatch(homeCsp, /script-src[^;]*'unsafe-inline'/);
+
+      const ownerHtmlRes = await guest.req('/owner');
+      assert.equal(ownerHtmlRes.status, 200);
+      assert.match(ownerHtmlRes.headers.get('x-robots-tag') || '', /noindex/);
+      assert.match(ownerHtmlRes.headers.get('cache-control') || '', /no-store/);
+
+      const robotsRes = await guest.req('/robots.txt');
+      assert.equal(robotsRes.status, 200);
+      assert.match(robotsRes.text, /Disallow: \/owner/);
+
+      for (const probe of ['/.env', '/.git/config', '/wp-login.php', '/phpMyAdmin']) {
+        const pRes = await guest.req(probe);
+        assert.equal(pRes.status, 404, `Scanner probe ${probe} must return 404`);
+      }
+
+      // 2. Weak PIN rejection
+      for (const badPin of ['123456', '000000', '987654', 'admin']) {
+        const wRes = await guest.req('/api/owner/setup-pin', {
+          method: 'POST',
+          json: { pin: badPin },
+        });
+        assert.equal(wRes.status, 400, `Weak PIN ${badPin} must be rejected`);
+      }
+
+      // Strong PIN setup + stolen Bearer token kill-switch
+      const setup = await guest.req('/api/owner/setup-pin', {
+        method: 'POST',
+        json: { pin: '749182' },
+      });
+      assert.equal(setup.status, 201);
+      const stolenClient = new HttpClient(srv.baseUrl);
+      stolenClient.bearer = setup.data.token;
+
+      assert.equal((await stolenClient.req('/api/owner/stats')).status, 200);
+
+      // Logout kills ALL stolen Bearer tokens server-side
+      const owner = new HttpClient(srv.baseUrl);
+      owner.bearer = setup.data.token;
+      await owner.req('/api/owner/logout', { method: 'POST' });
+      assert.equal((await stolenClient.req('/api/owner/stats')).status, 401);
+
+      // Login again, then verify change-pin also kills prior tokens and issues new token
+      const login1 = await owner.req('/api/owner/login', {
+        method: 'POST',
+        json: { pin: '749182' },
+      });
+      assert.equal(login1.status, 200);
+      const prePinToken = login1.data.token;
+      stolenClient.bearer = prePinToken;
+
+      owner.bearer = prePinToken;
+      const chgPin = await owner.req('/api/owner/change-pin', {
+        method: 'POST',
+        json: { currentPin: '749182', newPin: '864209' },
+      });
+      assert.equal(chgPin.status, 200);
+      assert.ok(chgPin.data.token && chgPin.data.token !== prePinToken);
+      assert.equal((await stolenClient.req('/api/owner/stats')).status, 401);
+      owner.bearer = chgPin.data.token;
+      assert.equal((await owner.req('/api/owner/stats')).status, 200);
+
+      // 3. TOTP 2FA full lifecycle
+      const totpSetup = await owner.req('/api/owner/totp/setup', { method: 'POST', json: {} });
+      assert.equal(totpSetup.status, 200);
+      assert.ok(totpSetup.data.secret.length >= 16);
+      assert.match(totpSetup.data.otpauthUri, /^otpauth:\/\/totp\//);
+
+      const badEnable = await owner.req('/api/owner/totp/enable', {
+        method: 'POST',
+        json: { code: '000000' },
+      });
+      assert.equal(badEnable.status, 401);
+
+      const validCode = generateTotpCode(totpSetup.data.secret);
+      const okEnable = await owner.req('/api/owner/totp/enable', {
+        method: 'POST',
+        json: { code: validCode },
+      });
+      assert.equal(okEnable.status, 200);
+      assert.equal(okEnable.data.totpEnabled, true);
+      // Old pre-2FA token killed immediately
+      assert.equal((await owner.req('/api/owner/stats')).status, 401);
+      owner.bearer = okEnable.data.token;
+
+      const status2fa = await guest.req('/api/owner/status');
+      assert.equal(status2fa.data.totpEnabled, true);
+
+      // Login & download gate now require valid TOTP + PIN
+      const freshOwner = new HttpClient(srv.baseUrl);
+      assert.equal(
+        (await freshOwner.req('/api/owner/login', { method: 'POST', json: { pin: '864209' } })).status,
+        401
+      );
+      assert.equal(
+        (await freshOwner.req('/api/owner/login', { method: 'POST', json: { pin: '864209', totpCode: '000000' } })).status,
+        401
+      );
+      const login2fa = await freshOwner.req('/api/owner/login', {
+        method: 'POST',
+        json: { pin: '864209', totpCode: generateTotpCode(totpSetup.data.secret) },
+      });
+      assert.equal(login2fa.status, 200);
+
+      assert.equal(
+        (await guest.req('/api/owner/verify-download-code', { method: 'POST', json: { code: '864209' } })).status,
+        401
+      );
+      const dlOk = await guest.req('/api/owner/verify-download-code', {
+        method: 'POST',
+        json: { code: '864209', totpCode: generateTotpCode(totpSetup.data.secret) },
+      });
+      assert.equal(dlOk.status, 200);
+
+      const disOk = await owner.req('/api/owner/totp/disable', {
+        method: 'POST',
+        json: { pin: '864209', code: generateTotpCode(totpSetup.data.secret) },
+      });
+      assert.equal(disOk.status, 200);
+      assert.equal(disOk.data.totpEnabled, false);
+
+      // 4. Auth brute-force lockouts (recovery question & user login & lookup)
+      const userClient = new HttpClient(srv.baseUrl);
+      const regRes = await userClient.req('/api/auth/register', {
+        method: 'POST',
+        json: {
+          username: 'sec_user',
+          email: 'sec_user@gmail.com',
+          password: 'StrongPassword99',
+          recovery_question: 'Fav color?',
+          recovery_answer: 'Cobalt',
+        },
+      });
+      assert.equal(regRes.status, 201);
+
+      for (let i = 0; i < 5; i += 1) {
+        const badRec = await guest.req('/api/auth/reset-password', {
+          method: 'POST',
+          json: {
+            identifier: 'sec_user',
+            method: 'question',
+            secret: 'WrongAnswer' + i,
+            newPassword: 'NewPassword99',
+          },
+        });
+        assert.equal(badRec.status, 401);
+      }
+      const lockedRec = await guest.req('/api/auth/reset-password', {
+        method: 'POST',
+        json: {
+          identifier: 'sec_user',
+          method: 'question',
+          secret: 'Cobalt',
+          newPassword: 'NewPassword99',
+        },
+      });
+      assert.equal(lockedRec.status, 429);
+
+      for (let i = 0; i < 8; i += 1) {
+        const badLogin = await guest.req('/api/auth/login', {
+          method: 'POST',
+          json: { identifier: 'sec_user', password: 'WrongPass' + i },
+        });
+        assert.equal(badLogin.status, 401);
+      }
+      const lockedLogin = await guest.req('/api/auth/login', {
+        method: 'POST',
+        json: { identifier: 'sec_user', password: 'StrongPassword99' },
+      });
+      assert.equal(lockedLogin.status, 429);
     } finally {
       if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
       await app.close();

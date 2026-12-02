@@ -37,7 +37,7 @@ aapt2 link \
   --java "$GEN_JAVA" \
   --min-sdk-version 24 \
   --target-sdk-version 35 \
-  --version-code 1 \
+  --version-code 2 \
   --version-name "5.0.01" \
   "$RES_ZIP"
 

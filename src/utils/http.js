@@ -201,7 +201,7 @@ function resolveSafePath(baseDir, requestSubPath) {
   return fullPath;
 }
 
-function serveFileWithRanges(req, res, filePath, { immutable = false } = {}) {
+function serveFileWithRanges(req, res, filePath, { immutable = false, noStore = false } = {}) {
   let stat;
   try {
     stat = fs.statSync(filePath);
@@ -213,12 +213,13 @@ function serveFileWithRanges(req, res, filePath, { immutable = false } = {}) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   const totalSize = stat.size;
-  const cacheControl =
-    ext === '.html' || path.basename(filePath) === 'sw.js'
-      ? 'no-cache'
-      : immutable
-      ? 'public, max-age=31536000, immutable'
-      : 'public, max-age=3600';
+  const cacheControl = noStore
+    ? 'no-store, no-cache, must-revalidate'
+    : ext === '.html' || path.basename(filePath) === 'sw.js'
+    ? 'no-cache'
+    : immutable
+    ? 'public, max-age=31536000, immutable'
+    : 'public, max-age=3600';
 
   const rangeHeader = req.headers.range;
   if (rangeHeader && rangeHeader.startsWith('bytes=')) {

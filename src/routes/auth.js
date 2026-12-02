@@ -24,6 +24,13 @@ const { scheduleVaultSync } = require('../utils/vault');
 const { getEffectiveOtpConfig } = require('../utils/ownerCrypto');
 const { hasEmailProvider, sendPasswordResetEmail } = require('../utils/mailer');
 const { hasSmsProvider, sendPasswordResetSms } = require('../utils/sms');
+const {
+  getClientIp,
+  enforceRateLimit,
+  checkBruteForce,
+  recordBruteFailure,
+  clearBruteFailures,
+} = require('../utils/security');
 
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -149,6 +156,7 @@ async function handleAuthRoutes(ctx) {
   }
 
   if (method === 'POST' && pathOnly === '/api/auth/register') {
+    enforceRateLimit(db, `auth:reg:${getClientIp(req)}`, 20, 5 * 60_000, 'Too many signups from your network');
     const body = await readJsonBody(req);
     const email = normalizeEmail(body.email);
     const phone =
@@ -247,10 +255,20 @@ async function handleAuthRoutes(ctx) {
       throw new HttpError(400, 'Email, mobile number, or username and password are required.');
     }
 
+    const ip = getClientIp(req);
+    const loginKey = `auth:login:${ip}:${identifier.toLowerCase()}`;
+    const ipKey = `auth:login_ip:${ip}`;
+    checkBruteForce(db, loginKey);
+    checkBruteForce(db, ipKey);
+
     const row = findUserByIdentifier(db, identifier);
     if (!row || !verifyPassword(password, row.password_hash)) {
+      recordBruteFailure(db, loginKey, 8, 60_000);
+      recordBruteFailure(db, ipKey, 25, 60_000);
       throw new HttpError(401, 'Invalid email/mobile/username or password.');
     }
+    clearBruteFailures(db, loginKey);
+    clearBruteFailures(db, ipKey);
 
     const { token } = createSession(db, row.id, config.sessionTtlMs);
     const profile = getProfileSummary(db, row, row.id);
@@ -376,10 +394,14 @@ async function handleAuthRoutes(ctx) {
     if (!currentPassword || !isValidPassword(newPassword)) {
       throw new HttpError(400, 'Current password and valid new password (6+ chars) are required.');
     }
+    const chgKey = `auth:chgpw:${me.id}`;
+    checkBruteForce(db, chgKey);
     const row = toPlain(db.prepare('SELECT * FROM users WHERE id = ?').get(me.id));
     if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+      recordBruteFailure(db, chgKey, 6, 60_000);
       throw new HttpError(401, 'Current password is incorrect.');
     }
+    clearBruteFailures(db, chgKey);
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), me.id);
     if (sessionToken) {
       db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(me.id, sessionToken);
@@ -390,6 +412,7 @@ async function handleAuthRoutes(ctx) {
   }
 
   if (method === 'POST' && pathOnly === '/api/auth/forgot-password/lookup') {
+    enforceRateLimit(db, `auth:lookup:${getClientIp(req)}`, 12, 5 * 60_000, 'Too many account recovery lookups');
     const body = await readJsonBody(req);
     const target = findUserByIdentifier(db, body.identifier);
     if (!target) {
@@ -537,11 +560,15 @@ async function handleAuthRoutes(ctx) {
   }
 
   if (method === 'POST' && pathOnly === '/api/auth/reset-password') {
+    const ip = getClientIp(req);
+    enforceRateLimit(db, `auth:reset_ip:${ip}`, 25, 5 * 60_000, 'Too many password reset attempts');
     const body = await readJsonBody(req);
     const target = findUserByIdentifier(db, body.identifier);
     if (!target) {
       throw new HttpError(404, 'No account found with that Email or Username.');
     }
+    const resetKey = `auth:reset:${ip}:${target.id}`;
+    checkBruteForce(db, resetKey);
 
     const newPassword = String(body.newPassword || body.password || '');
     if (!isValidPassword(newPassword)) {
@@ -560,6 +587,7 @@ async function handleAuthRoutes(ctx) {
         throw new HttpError(400, 'Security question is not configured on this account.');
       }
       if (!verifyPassword(normalizeSecurityAnswer(secret), rec.answer_hash)) {
+        recordBruteFailure(db, resetKey, 5, 60_000);
         throw new HttpError(401, 'Security answer does not match.');
       }
     } else if (resetMethod === 'backup_key') {
@@ -568,6 +596,7 @@ async function handleAuthRoutes(ctx) {
         throw new HttpError(400, 'Backup recovery key is not set on this account.');
       }
       if (!verifyPassword(normalizeRecoveryKey(secret), rec.backup_key_hash)) {
+        recordBruteFailure(db, resetKey, 5, 60_000);
         throw new HttpError(401, 'Backup recovery key is invalid.');
       }
     } else if (resetMethod === 'otp') {
@@ -587,12 +616,15 @@ async function handleAuthRoutes(ctx) {
       }
       if (!verifyPassword(secret, resetRow.code_hash)) {
         db.prepare('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?').run(resetRow.id);
+        recordBruteFailure(db, resetKey, 5, 60_000);
         throw new HttpError(401, 'Wrong 6-digit OTP code.');
       }
       db.prepare('UPDATE password_resets SET used_at = ? WHERE id = ?').run(now, resetRow.id);
     } else {
       throw new HttpError(400, 'Invalid recovery method.');
     }
+
+    clearBruteFailures(db, resetKey);
 
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), target.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);

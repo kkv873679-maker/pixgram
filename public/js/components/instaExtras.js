@@ -339,7 +339,7 @@ export async function openBlockedUsersModal() {
       );
     }
   } catch (err) {
-    list.innerHTML = err.message;
+    list.textContent = err?.message || 'Failed to load list';
   }
 }
 

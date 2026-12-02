@@ -44,6 +44,7 @@
     <div id="alertBox" class="alert hidden"></div>
     <form id="codeForm">
       <input id="codeInput" type="password" placeholder="Enter Secret Code (4+ chars)" minlength="4" maxlength="32" required />
+      <input id="totpInput" class="hidden" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6-digit Authenticator 2FA Code" />
       <button id="verifyBtn" type="submit">Verify Code &amp; Unlock APK</button>
     </form>
     <a id="directDlLink" class="dl-btn hidden" style="margin-top:12px;" href="#">⬇ Download PixGram Owner APK (v5.0.01)</a>
@@ -52,8 +53,21 @@
     const alertBox = document.getElementById('alertBox');
     const codeForm = document.getElementById('codeForm');
     const codeInput = document.getElementById('codeInput');
+    const totpInput = document.getElementById('totpInput');
     const verifyBtn = document.getElementById('verifyBtn');
     const directDlLink = document.getElementById('directDlLink');
+    let totpRequired = false;
+
+    fetch('/api/owner/status')
+      .then((r) => r.json())
+      .then((st) => {
+        if (st && st.totpEnabled) {
+          totpRequired = true;
+          totpInput.classList.remove('hidden');
+          totpInput.required = true;
+        }
+      })
+      .catch(() => {});
 
     function showAlert(msg, kind) {
       if (!msg) { alertBox.className = 'alert hidden'; return; }
@@ -70,13 +84,17 @@
         const res = await fetch('/api/owner/verify-download-code', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: codeInput.value.trim() }),
+          body: JSON.stringify({
+            code: codeInput.value.trim(),
+            totpCode: totpRequired ? totpInput.value.trim() : '',
+          }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.error || 'Access denied');
         }
         codeInput.value = '';
+        totpInput.value = '';
         directDlLink.href = data.downloadUrl;
         directDlLink.classList.remove('hidden');
         showAlert('Code verified! Download shuru ho raha hai (link 2 minute valid rahega).', 'ok');

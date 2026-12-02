@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -26,16 +27,23 @@ import java.nio.charset.StandardCharsets;
 
 public class OwnerActivity extends Activity {
     private static final int FILE_CHOOSER_CODE = 2001;
+    private static final long BACKGROUND_LOCK_TIMEOUT_MS = 120_000L;
     private static final String PREFS_NAME = "pixgram_owner_prefs";
     private static final String KEY_OWNER_URL = "owner_url";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private String currentOwnerUrl;
+    private long backgroundedAtMs = 0L;
+    private boolean pickingFile = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE
+        );
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         currentOwnerUrl = prefs.getString(KEY_OWNER_URL, getString(R.string.owner_url));
@@ -48,10 +56,14 @@ public class OwnerActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
-        settings.setAllowFileAccess(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false);
 
         webView.addJavascriptInterface(new OwnerBridge(), "PixGramOwnerNative");
 
@@ -86,10 +98,12 @@ public class OwnerActivity extends Activity {
                     filePathCallback.onReceiveValue(null);
                 }
                 filePathCallback = callback;
+                pickingFile = true;
                 Intent intent = params.createIntent();
                 try {
                     startActivityForResult(intent, FILE_CHOOSER_CODE);
                 } catch (Exception e) {
+                    pickingFile = false;
                     filePathCallback = null;
                     return false;
                 }
@@ -108,8 +122,51 @@ public class OwnerActivity extends Activity {
         webView.loadUrl(currentOwnerUrl);
     }
 
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (!pickingFile) {
+            backgroundedAtMs = System.currentTimeMillis();
+        }
+    }
+
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        if (!pickingFile && backgroundedAtMs > 0L) {
+            long awayMs = System.currentTimeMillis() - backgroundedAtMs;
+            backgroundedAtMs = 0L;
+            if (awayMs > BACKGROUND_LOCK_TIMEOUT_MS && webView != null) {
+                CookieManager.getInstance().removeAllCookies(null);
+                CookieManager.getInstance().flush();
+                webView.evaluateJavascript("try{sessionStorage.removeItem('pg_owner_token');}catch(e){}", null);
+                webView.loadUrl(currentOwnerUrl);
+            }
+        }
+    }
+
+    private static String escapeAttr(String raw) {
+        if (raw == null) return "";
+        return raw.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
+    }
+
+    private static boolean isAllowedOwnerUrl(String candidate) {
+        if (candidate == null) return false;
+        Uri uri = Uri.parse(candidate.trim());
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (scheme == null || host == null) return false;
+        if ("https".equalsIgnoreCase(scheme)) return true;
+        return "http".equalsIgnoreCase(scheme)
+                && ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host));
+    }
+
     private void showOfflinePage() {
-        String safeUrl = currentOwnerUrl.replace("'", "");
+        String safeUrl = escapeAttr(currentOwnerUrl);
         String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 + "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:#08090d;color:#f5f7ff;font-family:sans-serif;}"
                 + ".card{max-width:380px;width:100%;background:#12151e;border:1px solid rgba(255,255,255,0.1);border-radius:18px;padding:22px;text-align:center;}"
@@ -140,10 +197,11 @@ public class OwnerActivity extends Activity {
         @JavascriptInterface
         public void setServerUrl(final String nextUrl) {
             runOnUiThread(() -> {
-                if (nextUrl == null) return;
-                String trimmed = nextUrl.trim();
-                if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return;
-                currentOwnerUrl = trimmed;
+                if (!isAllowedOwnerUrl(nextUrl)) {
+                    Toast.makeText(OwnerActivity.this, "Only https:// or localhost URL allowed", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                currentOwnerUrl = nextUrl.trim();
                 getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                         .edit()
                         .putString(KEY_OWNER_URL, currentOwnerUrl)
@@ -154,7 +212,8 @@ public class OwnerActivity extends Activity {
 
         @JavascriptInterface
         public String saveJsonFile(final String fileName, final String jsonText) {
-            String safeName = (fileName == null || fileName.isEmpty()) ? "pixgram-vault-backup.json" : fileName;
+            String rawName = (fileName == null || fileName.isEmpty()) ? "pixgram-vault-backup.json" : fileName;
+            String safeName = rawName.replaceAll("[^a-zA-Z0-9._-]", "_");
             byte[] bytes = (jsonText == null ? "{}" : jsonText).getBytes(StandardCharsets.UTF_8);
             try {
                 if (Build.VERSION.SDK_INT >= 29) {
@@ -192,13 +251,16 @@ public class OwnerActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == FILE_CHOOSER_CODE && filePathCallback != null) {
-            Uri[] results = null;
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                results = new Uri[]{data.getData()};
+        if (requestCode == FILE_CHOOSER_CODE) {
+            pickingFile = false;
+            if (filePathCallback != null) {
+                Uri[] results = null;
+                if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+                filePathCallback.onReceiveValue(results);
+                filePathCallback = null;
             }
-            filePathCallback.onReceiveValue(results);
-            filePathCallback = null;
         }
     }
 
