@@ -34,6 +34,12 @@ function getConfig(overrides = {}) {
     maxUploadBytes: overrides.maxUploadBytes || 40 * 1024 * 1024, // 40 MB (supports carousels & reels)
     sessionTtlMs: 30 * 24 * 60 * 60 * 1000, // 30 days
     cookieName: 'pg_session',
+    ownerCookieName: 'pg_owner_session',
+    ownerPin: overrides.ownerPin !== undefined ? overrides.ownerPin : (process.env.OWNER_PIN || ''),
+    ownerSessionSecret: overrides.ownerSessionSecret || process.env.OWNER_SESSION_SECRET || '',
+    vaultToken: overrides.vaultToken !== undefined ? overrides.vaultToken : (process.env.PIXGRAM_VAULT_TOKEN || process.env.GITHUB_TOKEN || ''),
+    vaultRepo: overrides.vaultRepo || process.env.PIXGRAM_VAULT_REPO || 'kkv873679-maker/pixgram-vault',
+    githubRepo: overrides.githubRepo || process.env.PIXGRAM_GITHUB_REPO || 'kkv873679-maker/pixgram',
   };
 }
 

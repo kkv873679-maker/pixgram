@@ -20,6 +20,8 @@ const { handleMessageRoutes } = require('./routes/messages');
 const { handleCallRoutes } = require('./routes/calls');
 const { handleAiRoutes } = require('./routes/ai');
 const { handleMusicRoutes } = require('./routes/music');
+const { handleOwnerRoutes, recordAppDownload } = require('./routes/owner');
+const { restoreVaultFromGitHub } = require('./utils/vault');
 const pkg = require('../package.json');
 
 const APP_VERSION = String(pkg.version || '5.0.01');
@@ -33,6 +35,17 @@ function createApp(overrides = {}) {
   if (overrides.seed !== false) {
     seedIfEmpty(db);
   }
+  if (config.vaultToken && overrides.autoRestore !== false) {
+    restoreVaultFromGitHub(db, config)
+      .then((info) => {
+        if (info?.usersInserted) {
+          console.log(`[PixGram Vault] Boot restored ${info.usersInserted} old user(s) from ${info.source}`);
+        }
+      })
+      .catch((err) => {
+        console.error('[PixGram Vault] Boot restore skipped:', err.message);
+      });
+  }
 
   const routeHandlers = [
     handleAuthRoutes,
@@ -44,6 +57,7 @@ function createApp(overrides = {}) {
     handleCallRoutes,
     handleAiRoutes,
     handleMusicRoutes,
+    handleOwnerRoutes,
   ];
 
   function applyCorsHeaders(req, res) {
@@ -144,12 +158,24 @@ function createApp(overrides = {}) {
       throw new HttpError(405, 'Method not allowed');
     }
 
+    if (pathOnly === '/owner' || pathOnly === '/owner/') {
+      if (serveFileWithRanges(req, res, path.join(config.publicDir, 'owner.html'))) {
+        return;
+      }
+    }
+
     if (
       pathOnly === '/PixGram-v5.0.01.apk' ||
       pathOnly === '/PixGram-v5.apk' ||
       pathOnly === '/PixGram-v6.apk' ||
       pathOnly === '/download-apk'
     ) {
+      recordAppDownload(
+        db,
+        req,
+        pathOnly === '/download-apk' ? 'PixGram-v5.0.01.apk' : pathOnly,
+        'server'
+      );
       const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.01.apk');
       const apkV6 = path.join(config.rootDir, 'dist', 'PixGram-v6.apk');
       const apkV5 = path.join(config.rootDir, 'dist', 'PixGram-v5.apk');

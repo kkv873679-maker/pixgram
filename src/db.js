@@ -329,6 +329,21 @@ function createDatabase(dbPath) {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS app_downloads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      filename TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'server',
+      user_agent TEXT NOT NULL DEFAULT '',
+      ip_hash TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS owner_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_posts_user_created ON posts(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_post_media_post ON post_media(post_id, position ASC);
@@ -342,6 +357,7 @@ function createDatabase(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_call_signals_callee ON call_signals(callee_id, consumed, created_at ASC);
     CREATE INDEX IF NOT EXISTS idx_ai_messages_user ON ai_messages(user_id, created_at ASC);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_app_downloads_created ON app_downloads(created_at DESC);
   `);
 
   // Safe migrations for existing DBs

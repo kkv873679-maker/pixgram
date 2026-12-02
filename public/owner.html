@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>PixGram Owner Panel · v5.0.01</title>
+  <style>
+    :root {
+      --bg: #08090d;
+      --surface: #11131a;
+      --surface-2: #171a24;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f5f7ff;
+      --muted: #98a0b3;
+      --accent: #f04885;
+      --accent-2: #8a4dff;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(circle at top right, rgba(240, 72, 133, 0.14), transparent 36%),
+        radial-gradient(circle at bottom left, rgba(138, 77, 255, 0.14), transparent 38%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 18px 16px 48px;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      margin-bottom: 18px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+    }
+    .brand-badge {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      font-size: 0.72rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button, .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 11px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform 0.12s ease, opacity 0.12s ease, border-color 0.12s ease;
+    }
+    button:hover, .btn:hover { border-color: rgba(255,255,255,0.25); }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      border-color: transparent;
+      color: #fff;
+    }
+    .btn-green {
+      background: rgba(34, 197, 94, 0.16);
+      border-color: rgba(34, 197, 94, 0.45);
+      color: #86efac;
+    }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.15);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+    }
+    .gate-card {
+      max-width: 420px;
+      margin: 56px auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 26px 22px;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
+    }
+    .gate-card h1 {
+      margin: 0 0 8px;
+      font-size: 1.35rem;
+    }
+    .gate-card p {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 0.92rem;
+      line-height: 1.45;
+    }
+    .input-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    input[type="password"], input[type="text"], textarea {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 11px 13px;
+      border-radius: 12px;
+      font-size: 0.95rem;
+      outline: none;
+    }
+    input:focus, textarea:focus {
+      border-color: var(--accent);
+    }
+    .alert {
+      padding: 10px 13px;
+      border-radius: 12px;
+      font-size: 0.86rem;
+      margin-bottom: 14px;
+      border: 1px solid transparent;
+    }
+    .alert-ok { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.35); color: #86efac; }
+    .alert-err { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); color: #fca5a5; }
+    .alert-warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .kpi-label {
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .kpi-value {
+      font-size: 2rem;
+      font-weight: 800;
+      margin: 6px 0 4px;
+    }
+    .kpi-sub {
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    .section-grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .section-grid { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .panel-title {
+      font-size: 1.02rem;
+      font-weight: 700;
+      margin: 0;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 440px;
+      overflow-y: auto;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+    th, td {
+      padding: 9px 11px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    th {
+      background: var(--surface-2);
+      color: var(--muted);
+      position: sticky;
+      top: 0;
+      font-weight: 600;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+    }
+    tr:last-child td { border-bottom: none; }
+    .user-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .avatar-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 0.78rem;
+      color: #fff;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .avatar-dot img { width: 100%; height: 100%; object-fit: cover; }
+    .pill {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      background: rgba(255,255,255,0.08);
+      color: var(--muted);
+    }
+    .pill-blue { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+    .pill-green { background: rgba(34, 197, 94, 0.2); color: #86efac; }
+    .stack { display: flex; flex-direction: column; gap: 10px; }
+    .row-wrap { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .muted { color: var(--muted); font-size: 0.84rem; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">
+        <span>PixGram Owner</span>
+        <span class="brand-badge">v5.0.01 · Private Control</span>
+      </div>
+      <div class="actions">
+        <a class="btn" href="/">← Open PixGram</a>
+        <button id="btnRefresh" class="hidden" type="button">↻ Refresh</button>
+        <button id="btnLogout" class="btn-danger hidden" type="button">Lock Panel</button>
+      </div>
+    </div>
+
+    <div id="globalAlert" class="alert hidden"></div>
+
+    <!-- Lock / Setup View -->
+    <section id="gateView" class="gate-card">
+      <h1 id="gateTitle">Owner Access Only</h1>
+      <p id="gateSubtitle">Checking security status...</p>
+      <div id="gateAlert" class="alert hidden"></div>
+      <form id="pinForm">
+        <div class="input-row">
+          <input id="pinInput" type="password" autocomplete="current-password" placeholder="Enter Owner PIN (4+ chars)" required minlength="4" maxlength="32" />
+          <button type="button" id="togglePinBtn" title="Show/Hide PIN">👁</button>
+        </div>
+        <button id="pinSubmitBtn" class="btn-primary" style="width:100%; justify-content:center;" type="submit">Unlock Owner Server</button>
+      </form>
+      <p class="muted" style="margin-top:14px;">
+        Sirf owner hi PIN daal kar joined users count, APK downloads aur old IDs vault control dekh sakta hai.
+      </p>
+    </section>
+
+    <!-- Dashboard View -->
+    <main id="dashView" class="hidden">
+      <div id="vaultBanner" class="alert hidden"></div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">Total Joined Users</div>
+          <div id="kpiUsers" class="kpi-value">0</div>
+          <div id="kpiUsersSub" class="kpi-sub">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Total APK Downloads</div>
+          <div id="kpiCombinedDl" class="kpi-value">0</div>
+          <div id="kpiCombinedDlSub" class="kpi-sub">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Direct Server APK Clicks</div>
+          <div id="kpiServerDl" class="kpi-value">0</div>
+          <div id="kpiServerDlSub" class="kpi-sub">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Posts · Reels · Messages</div>
+          <div id="kpiContent" class="kpi-value">0</div>
+          <div id="kpiContentSub" class="kpi-sub">-</div>
+        </div>
+      </div>
+
+      <div class="section-grid">
+        <div>
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Registered User IDs (<span id="usersCountBadge">0</span>)</h2>
+              <input id="userSearchInput" type="text" placeholder="Search @username, email, name..." style="max-width:250px; padding:7px 11px; font-size:0.84rem;" />
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Account</th>
+                    <th>Email</th>
+                    <th>Posts / Followers</th>
+                    <th>Joined</th>
+                  </tr>
+                </thead>
+                <tbody id="usersTbody">
+                  <tr><td colspan="5" class="muted">Loading users...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Recent Server APK Downloads</h2>
+              <span id="serverDlByFile" class="muted"></span>
+            </div>
+            <div class="table-wrap" style="max-height:260px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>File</th>
+                    <th>Source</th>
+                    <th>Time</th>
+                    <th>Device</th>
+                  </tr>
+                </thead>
+                <tbody id="downloadsTbody">
+                  <tr><td colspan="4" class="muted">No direct downloads logged yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Private GitHub Vault & Old IDs</h2>
+              <span id="vaultRepoBadge" class="pill">pixgram-vault</span>
+            </div>
+            <p class="muted" style="margin-top:0;">
+              Purani IDs (passwords hashes, posts, follows, saves) private GitHub vault aur downloadable JSON backup me safe rahengi — Render restart ke baad bhi wapas aa sakti hain.
+            </p>
+            <div class="stack">
+              <div class="row-wrap">
+                <button id="btnSyncVault" class="btn-primary" type="button">☁ Sync to Private Vault</button>
+                <button id="btnRestoreVault" class="btn-green" type="button">↺ Restore from Vault</button>
+              </div>
+              <div class="row-wrap">
+                <button id="btnExportJson" type="button">⬇ Download Backup JSON</button>
+              </div>
+              <div style="border-top:1px solid var(--border); padding-top:10px;">
+                <label class="muted" style="display:block; margin-bottom:6px;">Upload Backup JSON to Restore Old IDs:</label>
+                <div class="row-wrap">
+                  <input id="restoreFileInput" type="file" accept=".json,application/json" style="font-size:0.82rem; color:var(--muted);" />
+                  <button id="btnRestoreFile" class="btn-green" type="button">Restore Selected File</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">GitHub APK Release Downloads</h2>
+              <span id="ghStatusPill" class="pill">Live</span>
+            </div>
+            <div id="ghReleasesBox" class="stack muted">Loading GitHub release stats...</div>
+          </div>
+
+          <div id="changePinPanel" class="panel hidden">
+            <div class="panel-header">
+              <h2 class="panel-title">Change Owner PIN</h2>
+            </div>
+            <form id="changePinForm" class="stack">
+              <input id="curPinInput" type="password" placeholder="Current PIN" required />
+              <input id="newPinInput" type="password" placeholder="New PIN (4+ chars)" required minlength="4" maxlength="32" />
+              <button type="submit">Update PIN</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const state = {
+      status: null,
+      stats: null,
+      token: sessionStorage.getItem('pg_owner_token') || '',
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function fmtDate(ts) {
+      if (!ts) return '-';
+      const d = new Date(Number(ts));
+      if (Number.isNaN(d.getTime())) return '-';
+      return d.toLocaleString();
+    }
+
+    function fmtBytes(bytes) {
+      const b = Number(bytes || 0);
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+      return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function showGlobalAlert(msg, kind = 'ok') {
+      const box = $('globalAlert');
+      if (!msg) {
+        box.className = 'alert hidden';
+        box.textContent = '';
+        return;
+      }
+      box.className = `alert alert-${kind === 'err' ? 'err' : kind === 'warn' ? 'warn' : 'ok'}`;
+      box.textContent = msg;
+    }
+
+    function showGateAlert(msg, kind = 'err') {
+      const box = $('gateAlert');
+      if (!msg) {
+        box.className = 'alert hidden';
+        box.textContent = '';
+        return;
+      }
+      box.className = `alert alert-${kind}`;
+      box.textContent = msg;
+    }
+
+    async function api(url, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (state.token) {
+        headers.Authorization = `Bearer ${state.token}`;
+      }
+      if (options.body && typeof options.body === 'string' && !headers['Content-Type']) {
+        headers['Content-Type'] = 'application/json';
+      }
+      const res = await fetch(url, { credentials: 'include', ...options, headers });
+      const text = await res.text();
+      let data = {};
+      try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text }; }
+      if (!res.ok) {
+        const err = new Error(data.error || `Request failed (${res.status})`);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    function setToken(token) {
+      state.token = token || '';
+      if (state.token) sessionStorage.setItem('pg_owner_token', state.token);
+      else sessionStorage.removeItem('pg_owner_token');
+    }
+
+    function renderUsers() {
+      const users = state.stats?.users || [];
+      const q = ($('userSearchInput').value || '').trim().toLowerCase();
+      const filtered = q
+        ? users.filter((u) =>
+            (u.username || '').toLowerCase().includes(q) ||
+            (u.email || '').toLowerCase().includes(q) ||
+            (u.full_name || '').toLowerCase().includes(q)
+          )
+        : users;
+
+      $('usersCountBadge').textContent = String(filtered.length);
+      const tbody = $('usersTbody');
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="muted">No matching user accounts.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((u) => {
+        const initial = esc((u.username || '?').slice(0, 1).toUpperCase());
+        const avatarHtml = u.avatar_url && !u.avatar_url.endsWith('avatar_default.png')
+          ? `<img src="${esc(u.avatar_url)}" alt="" />`
+          : initial;
+        const badges = [
+          u.is_verified ? '<span class="pill pill-blue">Verified</span>' : '',
+          u.is_private ? '<span class="pill">Private</span>' : '',
+        ].filter(Boolean).join(' ');
+
+        return `
+          <tr>
+            <td>#${esc(u.id)}</td>
+            <td>
+              <div class="user-cell">
+                <span class="avatar-dot">${avatarHtml}</span>
+                <div>
+                  <div><strong>@${esc(u.username)}</strong> ${badges}</div>
+                  <div class="muted">${esc(u.full_name || '')}</div>
+                </div>
+              </div>
+            </td>
+            <td>${esc(u.email)}</td>
+            <td>${esc(u.postsCount)} posts · ${esc(u.followersCount)} followers</td>
+            <td class="muted">${esc(fmtDate(u.created_at))}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderStats(data) {
+      state.stats = data;
+      const c = data.counts || {};
+      $('kpiUsers').textContent = String(c.totalUsers || 0);
+      $('kpiUsersSub').textContent = `${c.verifiedUsers || 0} verified · ${c.privateUsers || 0} private`;
+
+      $('kpiCombinedDl').textContent = String(c.combinedApkDownloads || 0);
+      $('kpiCombinedDlSub').textContent = `Server: ${c.serverDownloadsTotal || 0} · GitHub Release: ${c.githubApkDownloads || 0}`;
+
+      $('kpiServerDl').textContent = String(c.serverDownloadsTotal || 0);
+      $('kpiServerDlSub').textContent = `Last 24h: ${c.serverDownloadsToday || 0}`;
+
+      $('kpiContent').textContent = String(c.totalPosts || 0);
+      $('kpiContentSub').textContent = `${c.totalReels || 0} reels · ${c.activeStories || 0} stories · ${c.totalMessages || 0} DMs`;
+
+      $('vaultRepoBadge').textContent = data.vault?.repo || 'pixgram-vault';
+      const vb = $('vaultBanner');
+      if (data.vault?.configured) {
+        vb.className = 'alert alert-ok';
+        vb.textContent = `Auto-Sync ON → Private Vault (${data.vault.repo}). Naye users aur posts automatically save ho rahe hain.`;
+      } else {
+        vb.className = 'alert alert-warn';
+        vb.textContent = `Render par PIXGRAM_VAULT_TOKEN set nahi hai — par aap yahan se JSON Export/Restore ya apne Phone Owner Server (pnpm owner) se Private Vault (${data.vault?.repo}) sync kar sakte ho.`;
+      }
+
+      const byFile = (data.downloadsByFile || []).map((f) => `${f.filename}: ${f.count}`).join(' | ');
+      $('serverDlByFile').textContent = byFile || 'No direct server downloads yet';
+
+      const dlRows = data.recentDownloads || [];
+      $('downloadsTbody').innerHTML = dlRows.length
+        ? dlRows.map((d) => `
+            <tr>
+              <td>${esc(d.filename)}</td>
+              <td><span class="pill pill-green">${esc(d.source)}</span></td>
+              <td class="muted">${esc(fmtDate(d.created_at))}</td>
+              <td class="muted">${esc((d.user_agent || '-').slice(0, 48))}</td>
+            </tr>
+          `).join('')
+        : '<tr><td colspan="4" class="muted">No direct APK downloads logged yet.</td></tr>';
+
+      const gh = data.githubReleases || {};
+      $('ghStatusPill').textContent = gh.ok ? `${gh.totalApkDownloads || 0} APK DLs` : 'Offline/Limited';
+      if (!gh.ok) {
+        $('ghReleasesBox').textContent = gh.error || 'Could not fetch GitHub release download counts.';
+      } else if (!gh.releases?.length) {
+        $('ghReleasesBox').textContent = 'No GitHub releases published yet.';
+      } else {
+        $('ghReleasesBox').innerHTML = gh.releases.map((rel) => {
+          const assetsHtml = (rel.assets || []).map((a) => `
+            <div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-top:1px solid var(--border);">
+              <span>${esc(a.name)} <span class="muted">(${esc(fmtBytes(a.size))})</span></span>
+              <strong>${esc(a.downloadCount)} downloads</strong>
+            </div>
+          `).join('');
+          return `
+            <div style="background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:10px 12px;">
+              <div style="font-weight:700; margin-bottom:4px;">${esc(rel.name || rel.tag)} <span class="pill">${esc(rel.tag)}</span></div>
+              ${assetsHtml || '<div class="muted">No assets</div>'}
+            </div>
+          `;
+        }).join('');
+      }
+
+      renderUsers();
+    }
+
+    async function loadDashboard() {
+      const data = await api('/api/owner/stats');
+      $('gateView').classList.add('hidden');
+      $('dashView').classList.remove('hidden');
+      $('btnRefresh').classList.remove('hidden');
+      $('btnLogout').classList.remove('hidden');
+      $('changePinPanel').classList.toggle('hidden', state.status?.pinSource === 'env');
+      renderStats(data);
+    }
+
+    async function init() {
+      showGlobalAlert('');
+      const status = await api('/api/owner/status');
+      state.status = status;
+
+      if (status.authenticated) {
+        await loadDashboard();
+        return;
+      }
+
+      $('dashView').classList.add('hidden');
+      $('btnRefresh').classList.add('hidden');
+      $('btnLogout').classList.add('hidden');
+      $('gateView').classList.remove('hidden');
+
+      if (status.needsSetup) {
+        $('gateTitle').textContent = 'Create Your Owner PIN';
+        $('gateSubtitle').textContent = 'Pehli baar setup: ek secret PIN banao (4+ digits/chars). Yahi PIN aapke Owner Server aur old IDs vault ko lock rakhega.';
+        $('pinSubmitBtn').textContent = 'Set Owner PIN & Enter';
+      } else {
+        $('gateTitle').textContent = 'Owner PIN Required';
+        $('gateSubtitle').textContent = 'Sirf PixGram owner is private server ko unlock kar sakta hai.';
+        $('pinSubmitBtn').textContent = 'Unlock Owner Server';
+      }
+    }
+
+    $('togglePinBtn').addEventListener('click', () => {
+      const inp = $('pinInput');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+
+    $('pinForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showGateAlert('');
+      const pin = $('pinInput').value.trim();
+      const btn = $('pinSubmitBtn');
+      btn.disabled = true;
+      try {
+        const endpoint = state.status?.needsSetup ? '/api/owner/setup-pin' : '/api/owner/login';
+        const res = await api(endpoint, {
+          method: 'POST',
+          body: JSON.stringify({ pin }),
+        });
+        if (res.token) setToken(res.token);
+        $('pinInput').value = '';
+        await init();
+      } catch (err) {
+        showGateAlert(err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('btnRefresh').addEventListener('click', async () => {
+      showGlobalAlert('');
+      try {
+        await loadDashboard();
+        showGlobalAlert('Stats refreshed!', 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      }
+    });
+
+    $('btnLogout').addEventListener('click', async () => {
+      await api('/api/owner/logout', { method: 'POST' }).catch(() => {});
+      setToken('');
+      await init();
+    });
+
+    $('userSearchInput').addEventListener('input', renderUsers);
+
+    $('btnSyncVault').addEventListener('click', async () => {
+      const btn = $('btnSyncVault');
+      btn.disabled = true;
+      showGlobalAlert('');
+      try {
+        const r = await api('/api/owner/sync-vault', {
+          method: 'POST',
+          body: JSON.stringify({ forceAll: false }),
+        });
+        showGlobalAlert(`Vault synced! ${r.usersCount} users & ${r.postsCount} posts saved to ${r.repo}.`, 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('btnRestoreVault').addEventListener('click', async () => {
+      const btn = $('btnRestoreVault');
+      btn.disabled = true;
+      showGlobalAlert('');
+      try {
+        const r = await api('/api/owner/restore-vault', { method: 'POST' });
+        await loadDashboard();
+        showGlobalAlert(`Restored from ${r.source}: +${r.usersInserted || 0} users, +${r.postsInserted || 0} posts.`, 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('btnExportJson').addEventListener('click', async () => {
+      showGlobalAlert('');
+      try {
+        const snapshot = await api('/api/owner/export');
+        const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `pixgram-vault-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showGlobalAlert('Backup JSON downloaded!', 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      }
+    });
+
+    $('btnRestoreFile').addEventListener('click', async () => {
+      const file = $('restoreFileInput').files?.[0];
+      if (!file) {
+        showGlobalAlert('Pehle backup .json file select karo.', 'warn');
+        return;
+      }
+      const btn = $('btnRestoreFile');
+      btn.disabled = true;
+      showGlobalAlert('');
+      try {
+        const text = await file.text();
+        const r = await api('/api/owner/restore', {
+          method: 'POST',
+          body: text,
+        });
+        await loadDashboard();
+        showGlobalAlert(`File restored! +${r.usersInserted} old user ID(s), +${r.postsInserted} post(s), +${r.followsInserted} follow(s).`, 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('changePinForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showGlobalAlert('');
+      try {
+        await api('/api/owner/change-pin', {
+          method: 'POST',
+          body: JSON.stringify({
+            currentPin: $('curPinInput').value.trim(),
+            newPin: $('newPinInput').value.trim(),
+          }),
+        });
+        $('curPinInput').value = '';
+        $('newPinInput').value = '';
+        showGlobalAlert('Owner PIN updated successfully!', 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      }
+    });
+
+    init().catch((err) => {
+      showGateAlert(err.message || 'Failed to connect to server', 'err');
+    });
+  </script>
+</body>
+</html>

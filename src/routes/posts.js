@@ -17,6 +17,7 @@ const {
   POST_SELECT_BASE,
   enrichPosts,
 } = require('./helpers');
+const { scheduleVaultSync } = require('../utils/vault');
 
 async function handlePostRoutes(ctx) {
   const { req, res, db, config, pathOnly, method, query, user } = ctx;
@@ -181,6 +182,7 @@ async function handlePostRoutes(ctx) {
 
     const createdRow = db.prepare(`${POST_SELECT_BASE} WHERE p.id = ?`).get(postId);
     const [post] = enrichPosts(db, [createdRow], me.id);
+    scheduleVaultSync(db, config);
 
     sendJson(res, 201, { post });
     return true;

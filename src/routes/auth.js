@@ -18,6 +18,7 @@ const {
   sanitizeText,
 } = require('../utils/validate');
 const { getBadgeCounts, getProfileSummary } = require('./helpers');
+const { scheduleVaultSync } = require('../utils/vault');
 
 function deriveUniqueUsername(db, rawBase) {
   let base = String(rawBase || '')
@@ -115,6 +116,7 @@ async function handleAuthRoutes(ctx) {
     const { token } = createSession(db, userId, config.sessionTtlMs);
     const createdUser = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
     const profile = getProfileSummary(db, createdUser, userId);
+    scheduleVaultSync(db, config);
 
     sendJson(
       res,
@@ -194,6 +196,7 @@ async function handleAuthRoutes(ctx) {
         )
         .run(username, email, randomPassHash, fullName, avatarUrl, now);
       userRow = toPlain(db.prepare('SELECT * FROM users WHERE id = ?').get(Number(info.lastInsertRowid)));
+      scheduleVaultSync(db, config);
     }
 
     const { token } = createSession(db, userRow.id, config.sessionTtlMs);

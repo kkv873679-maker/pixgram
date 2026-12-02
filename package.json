@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "owner": "node owner-server.js",
     "test": "node --test tests/*.test.js"
   },
   "engines": {
