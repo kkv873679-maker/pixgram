@@ -119,10 +119,22 @@ function createApp(overrides = {}) {
       throw new HttpError(405, 'Method not allowed');
     }
 
-    if (pathOnly === '/PixGram-v5.apk' || pathOnly === '/PixGram-v6.apk' || pathOnly === '/download-apk') {
+    if (
+      pathOnly === '/PixGram-v5.0.01.apk' ||
+      pathOnly === '/PixGram-v5.apk' ||
+      pathOnly === '/PixGram-v6.apk' ||
+      pathOnly === '/download-apk'
+    ) {
+      const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.01.apk');
       const apkV6 = path.join(config.rootDir, 'dist', 'PixGram-v6.apk');
       const apkV5 = path.join(config.rootDir, 'dist', 'PixGram-v5.apk');
-      const localApk = fs.existsSync(apkV6) ? apkV6 : fs.existsSync(apkV5) ? apkV5 : null;
+      const localApk = fs.existsSync(apkLatest)
+        ? apkLatest
+        : fs.existsSync(apkV6)
+        ? apkV6
+        : fs.existsSync(apkV5)
+        ? apkV5
+        : null;
       if (localApk) {
         const fname = path.basename(localApk);
         res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
@@ -130,7 +142,7 @@ function createApp(overrides = {}) {
         return;
       }
       res.writeHead(302, {
-        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v6.apk',
+        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.0.01.apk',
       });
       res.end();
       return;

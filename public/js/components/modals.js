@@ -1151,11 +1151,11 @@ export function openMainMenuModal({ onPrivacyChanged } = {}) {
       ? h(
           'a',
           {
-            href: resolveUrl('/PixGram-v6.apk'),
-            download: 'PixGram-v6.apk',
+            href: resolveUrl('/PixGram-v5.0.01.apk'),
+            download: 'PixGram-v5.0.01.apk',
             className: 'menu-item-btn',
           },
-          h('span', { className: 'menu-item-left' }, icons.download(20), 'Download Android APK (v6 Full Pack)'),
+          h('span', { className: 'menu-item-left' }, icons.download(20), 'Download Android APK (v5.0.01)'),
           icons.chevronRight(16)
         )
       : null,
