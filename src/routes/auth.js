@@ -21,6 +21,7 @@ const {
 } = require('../utils/validate');
 const { getBadgeCounts, getProfileSummary, requireAuth } = require('./helpers');
 const { scheduleVaultSync } = require('../utils/vault');
+const { getEffectiveOtpConfig } = require('../utils/ownerCrypto');
 const { hasEmailProvider, sendPasswordResetEmail } = require('../utils/mailer');
 const { hasSmsProvider, sendPasswordResetSms } = require('../utils/sms');
 
@@ -397,6 +398,7 @@ async function handleAuthRoutes(ctx) {
     const rec = db
       .prepare('SELECT question, answer_hash, backup_key_hash FROM account_recovery WHERE user_id = ?')
       .get(target.id);
+    const effConfig = getEffectiveOtpConfig(db, config);
     sendJson(res, 200, {
       ok: true,
       username: target.username,
@@ -407,8 +409,8 @@ async function handleAuthRoutes(ctx) {
       hasQuestion: Boolean(rec?.question && rec?.answer_hash),
       question: rec?.question && rec?.answer_hash ? rec.question : '',
       hasBackupKey: Boolean(rec?.backup_key_hash),
-      emailConfigured: hasEmailProvider(config),
-      smsConfigured: hasSmsProvider(config),
+      emailConfigured: hasEmailProvider(effConfig),
+      smsConfigured: hasSmsProvider(effConfig),
     });
     return true;
   }
@@ -432,8 +434,9 @@ async function handleAuthRoutes(ctx) {
     const rawChannel = String(body.channel || '').trim().toLowerCase();
     const canEmail = Boolean(target.email && !target.email.endsWith('.local'));
     const canSms = Boolean(target.phone);
-    const emailReady = hasEmailProvider(config);
-    const smsReady = hasSmsProvider(config);
+    const effConfig = getEffectiveOtpConfig(db, config);
+    const emailReady = hasEmailProvider(effConfig);
+    const smsReady = hasSmsProvider(effConfig);
 
     let channel = rawChannel;
     if (!channel) {
@@ -453,7 +456,7 @@ async function handleAuthRoutes(ctx) {
       if (!emailReady) {
         throw new HttpError(
           503,
-          'Email OTP is not configured on this server yet. Add GMAIL_WEBHOOK_URL or BREVO_API_KEY in Render Env Vars, or use your Backup Recovery Key / Security Question.'
+          'Email OTP is not configured on this server yet. Owner can paste Gmail Script URL or Brevo Key inside /owner settings, or use Backup Recovery Key / Security Question.'
         );
       }
     }
@@ -462,7 +465,7 @@ async function handleAuthRoutes(ctx) {
       if (!smsReady) {
         throw new HttpError(
           503,
-          'Mobile SMS OTP is not configured on this server yet. Add FAST2SMS_API_KEY or TWILIO keys in Render Env Vars, or use Email / Backup Key.'
+          'Mobile SMS OTP is not configured on this server yet. Owner can add Fast2SMS or Twilio Key inside /owner settings, or use Email / Backup Key.'
         );
       }
     }
@@ -482,7 +485,7 @@ async function handleAuthRoutes(ctx) {
 
     if (wantEmail && canEmail && emailReady) {
       try {
-        await sendPasswordResetEmail(config, {
+        await sendPasswordResetEmail(effConfig, {
           to: target.email,
           username: target.username,
           code,
@@ -495,7 +498,7 @@ async function handleAuthRoutes(ctx) {
 
     if (wantSms && canSms && smsReady) {
       try {
-        await sendPasswordResetSms(config, {
+        await sendPasswordResetSms(effConfig, {
           to: target.phone,
           username: target.username,
           code,

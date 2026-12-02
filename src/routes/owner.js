@@ -11,9 +11,12 @@ const {
   getOwnerSetting,
   setOwnerSetting,
   getOwnerSigningSecret,
+  getEffectiveOtpConfig,
+  getOtpSettingsSummary,
 } = require('../utils/ownerCrypto');
-const { hasEmailProvider } = require('../utils/mailer');
-const { hasSmsProvider } = require('../utils/sms');
+const { isValidEmail, normalizePhone, isValidPhone } = require('../utils/validate');
+const { hasEmailProvider, sendPasswordResetEmail } = require('../utils/mailer');
+const { hasSmsProvider, sendPasswordResetSms } = require('../utils/sms');
 const {
   createVaultSnapshot,
   restoreVaultSnapshot,
@@ -280,13 +283,15 @@ function getOwnerStatsPayload(db, config, githubStats) {
 
   const serverDownloadsTotal = Number(dlTotals?.serverDownloadsTotal || 0);
   const githubApkDownloads = Number(githubStats?.totalApkDownloads || 0);
+  const effConfig = getEffectiveOtpConfig(db, config);
 
   return {
     ok: true,
     appVersion: '5.0.01',
     generatedAt: new Date().toISOString(),
-    emailConfigured: hasEmailProvider(config),
-    smsConfigured: hasSmsProvider(config),
+    emailConfigured: hasEmailProvider(effConfig),
+    smsConfigured: hasSmsProvider(effConfig),
+    otpSettings: getOtpSettingsSummary(db, config),
     vault: {
       configured: Boolean(config.vaultToken),
       repo: config.vaultRepo,
@@ -507,6 +512,128 @@ async function handleOwnerRoutes(ctx) {
     const result = await restoreVaultFromGitHub(db, config);
     sendJson(res, 200, result);
     return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/owner/otp-settings') {
+    requireOwnerAuth(req, db, config);
+    const body = await readJsonBody(req);
+
+    const validateUrlOrEmpty = (raw, label) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      try {
+        const u = new URL(s);
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+          throw new Error('Must be http:// or https://');
+        }
+        return u.toString();
+      } catch {
+        throw new HttpError(400, `${label} must be a valid https:// URL`);
+      }
+    };
+
+    if (body.gmailWebhookUrl !== undefined) {
+      setOwnerSetting(db, 'otp_gmail_webhook_url', validateUrlOrEmpty(body.gmailWebhookUrl, 'Gmail Webhook URL'));
+    }
+    if (body.clearGmailSecret) {
+      setOwnerSetting(db, 'otp_gmail_webhook_secret', '');
+    } else if (body.gmailWebhookSecret) {
+      setOwnerSetting(db, 'otp_gmail_webhook_secret', String(body.gmailWebhookSecret).trim());
+    }
+
+    if (body.clearBrevo) {
+      setOwnerSetting(db, 'otp_brevo_api_key', '');
+    } else if (body.brevoApiKey) {
+      setOwnerSetting(db, 'otp_brevo_api_key', String(body.brevoApiKey).trim());
+    }
+
+    if (body.clearResend) {
+      setOwnerSetting(db, 'otp_resend_api_key', '');
+    } else if (body.resendApiKey) {
+      setOwnerSetting(db, 'otp_resend_api_key', String(body.resendApiKey).trim());
+    }
+
+    if (body.mailFrom !== undefined) {
+      setOwnerSetting(db, 'otp_mail_from', String(body.mailFrom || '').trim());
+    }
+
+    if (body.clearFast2Sms) {
+      setOwnerSetting(db, 'otp_fast2sms_api_key', '');
+    } else if (body.fast2smsApiKey) {
+      setOwnerSetting(db, 'otp_fast2sms_api_key', String(body.fast2smsApiKey).trim());
+    }
+
+    if (body.fast2smsRoute !== undefined) {
+      const r = String(body.fast2smsRoute || 'q').trim().toLowerCase();
+      setOwnerSetting(db, 'otp_fast2sms_route', ['q', 'otp', 'dlt'].includes(r) ? r : 'q');
+    }
+
+    if (body.clearTwilio) {
+      setOwnerSetting(db, 'otp_twilio_sid', '');
+      setOwnerSetting(db, 'otp_twilio_token', '');
+      setOwnerSetting(db, 'otp_twilio_from', '');
+    } else {
+      if (body.twilioAccountSid) setOwnerSetting(db, 'otp_twilio_sid', String(body.twilioAccountSid).trim());
+      if (body.twilioAuthToken) setOwnerSetting(db, 'otp_twilio_token', String(body.twilioAuthToken).trim());
+      if (body.twilioFromNumber) setOwnerSetting(db, 'otp_twilio_from', String(body.twilioFromNumber).trim());
+    }
+
+    if (body.smsWebhookUrl !== undefined) {
+      setOwnerSetting(db, 'otp_sms_webhook_url', validateUrlOrEmpty(body.smsWebhookUrl, 'SMS Webhook URL'));
+    }
+    if (body.clearSmsSecret) {
+      setOwnerSetting(db, 'otp_sms_webhook_secret', '');
+    } else if (body.smsWebhookSecret) {
+      setOwnerSetting(db, 'otp_sms_webhook_secret', String(body.smsWebhookSecret).trim());
+    }
+
+    scheduleVaultSync(db, config);
+    const eff = getEffectiveOtpConfig(db, config);
+    sendJson(res, 200, {
+      ok: true,
+      emailConfigured: hasEmailProvider(eff),
+      smsConfigured: hasSmsProvider(eff),
+      otpSettings: getOtpSettingsSummary(db, config),
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathOnly === '/api/owner/test-otp') {
+    requireOwnerAuth(req, db, config);
+    const body = await readJsonBody(req);
+    const channel = String(body.channel || 'email').trim().toLowerCase();
+    const toRaw = String(body.to || '').trim();
+    const eff = getEffectiveOtpConfig(db, config);
+    const testCode = '123456';
+
+    if (channel === 'email') {
+      if (!isValidEmail(toRaw.toLowerCase())) {
+        throw new HttpError(400, 'Please enter a valid Email ID to test.');
+      }
+      const resMail = await sendPasswordResetEmail(eff, {
+        to: toRaw.toLowerCase(),
+        username: 'pixgram_test',
+        code: testCode,
+      });
+      sendJson(res, 200, { ok: true, channel: 'email', provider: resMail.provider, to: toRaw.toLowerCase() });
+      return true;
+    }
+
+    if (channel === 'sms') {
+      const phone = normalizePhone(toRaw);
+      if (!isValidPhone(phone)) {
+        throw new HttpError(400, 'Please enter a valid 10-digit Mobile Number to test.');
+      }
+      const resSms = await sendPasswordResetSms(eff, {
+        to: phone,
+        username: 'pixgram_test',
+        code: testCode,
+      });
+      sendJson(res, 200, { ok: true, channel: 'sms', provider: resSms.provider, to: phone });
+      return true;
+    }
+
+    throw new HttpError(400, 'Channel must be email or sms.');
   }
 
   return false;

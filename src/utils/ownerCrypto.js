@@ -53,10 +53,51 @@ function decryptForOwner(db, config, encoded) {
   }
 }
 
+function getEffectiveOtpConfig(db, config) {
+  const pick = (dbKey, cfgVal) => {
+    const fromDb = getOwnerSetting(db, dbKey);
+    return fromDb || (cfgVal ? String(cfgVal) : '');
+  };
+  return {
+    ...config,
+    gmailWebhookUrl: pick('otp_gmail_webhook_url', config?.gmailWebhookUrl),
+    gmailWebhookSecret: pick('otp_gmail_webhook_secret', config?.gmailWebhookSecret),
+    brevoApiKey: pick('otp_brevo_api_key', config?.brevoApiKey),
+    resendApiKey: pick('otp_resend_api_key', config?.resendApiKey),
+    smtpFrom: pick('otp_mail_from', config?.smtpFrom),
+    fast2smsApiKey: pick('otp_fast2sms_api_key', config?.fast2smsApiKey),
+    fast2smsRoute: pick('otp_fast2sms_route', config?.fast2smsRoute || 'q'),
+    twilioAccountSid: pick('otp_twilio_sid', config?.twilioAccountSid),
+    twilioAuthToken: pick('otp_twilio_token', config?.twilioAuthToken),
+    twilioFromNumber: pick('otp_twilio_from', config?.twilioFromNumber),
+    smsWebhookUrl: pick('otp_sms_webhook_url', config?.smsWebhookUrl),
+    smsWebhookSecret: pick('otp_sms_webhook_secret', config?.smsWebhookSecret),
+  };
+}
+
+function getOtpSettingsSummary(db, config) {
+  const eff = getEffectiveOtpConfig(db, config);
+  return {
+    gmailWebhookConfigured: Boolean(eff.gmailWebhookUrl),
+    gmailWebhookUrl: eff.gmailWebhookUrl || '',
+    gmailWebhookSecretSet: Boolean(eff.gmailWebhookSecret),
+    brevoConfigured: Boolean(eff.brevoApiKey),
+    resendConfigured: Boolean(eff.resendApiKey),
+    mailFrom: eff.smtpFrom || '',
+    fast2smsConfigured: Boolean(eff.fast2smsApiKey),
+    fast2smsRoute: eff.fast2smsRoute || 'q',
+    twilioConfigured: Boolean(eff.twilioAccountSid && eff.twilioAuthToken && eff.twilioFromNumber),
+    twilioFromNumber: eff.twilioFromNumber || '',
+    smsWebhookConfigured: Boolean(eff.smsWebhookUrl),
+  };
+}
+
 module.exports = {
   getOwnerSetting,
   setOwnerSetting,
   getOwnerSigningSecret,
   encryptForOwner,
   decryptForOwner,
+  getEffectiveOtpConfig,
+  getOtpSettingsSummary,
 };

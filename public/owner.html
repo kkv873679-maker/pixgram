@@ -383,6 +383,66 @@
         <div class="stack">
           <div class="panel">
             <div class="panel-header">
+              <h2 class="panel-title">Email & Mobile OTP Setup (No Render Login!)</h2>
+              <span id="otpSettingsPill" class="pill">Setup</span>
+            </div>
+            <p class="muted" style="margin-top:0;">
+              Render par bina jaye seedha yahin se Email OTP aur Mobile SMS OTP chalu karo — Save dabate hi turant kaam shuru!
+            </p>
+            <form id="otpSettingsForm" class="stack">
+              <div>
+                <label class="muted" style="display:block; margin-bottom:4px;">Gmail Apps Script URL (₹0 Free Email OTP):</label>
+                <input id="inpGmailUrl" type="text" placeholder="https://script.google.com/macros/s/.../exec" />
+              </div>
+              <div>
+                <label class="muted" style="display:block; margin-bottom:4px;">Gmail Script Secret Word:</label>
+                <input id="inpGmailSecret" type="password" placeholder="e.g. mysecret99 (optional)" />
+              </div>
+              <details style="background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:8px 11px;">
+                <summary style="cursor:pointer; font-size:0.84rem; font-weight:600;">📋 Copy Free Gmail Script Code & Steps</summary>
+                <p class="muted" style="margin:8px 0 6px;">
+                  1) <strong>script.google.com</strong> kholo → New Project<br/>
+                  2) Niche code copy karke paste karo (<code>SECRET_KEY</code> badal lo)<br/>
+                  3) Deploy → Web app (Me / Anyone) → <code>/exec</code> link upar paste karo
+                </p>
+                <button id="btnCopyGsCode" type="button" style="padding:6px 11px; font-size:0.8rem;">Copy Gmail Script Code</button>
+              </details>
+
+              <details style="background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:8px 11px;">
+                <summary style="cursor:pointer; font-size:0.84rem; font-weight:600;">⚡ Alternative: Brevo / Resend Email API Key</summary>
+                <div class="stack" style="margin-top:8px;">
+                  <input id="inpBrevoKey" type="password" placeholder="Brevo API Key (xkeysib-...)" />
+                  <input id="inpMailFrom" type="text" placeholder="Sender Email (e.g. aapkagmail@gmail.com)" />
+                </div>
+              </details>
+
+              <div style="border-top:1px solid var(--border); padding-top:10px;">
+                <label class="muted" style="display:block; margin-bottom:4px;">Mobile SMS OTP (Fast2SMS API Key — Optional):</label>
+                <div class="row-wrap">
+                  <input id="inpFast2SmsKey" type="password" placeholder="Fast2SMS Authorization Key" style="flex:1;" />
+                  <select id="selFast2SmsRoute" style="background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px;">
+                    <option value="q">Route: Quick (q)</option>
+                    <option value="otp">Route: OTP</option>
+                    <option value="dlt">Route: DLT</option>
+                  </select>
+                </div>
+              </div>
+
+              <button id="btnSaveOtpSettings" class="btn-primary" type="submit">Save Email & SMS Settings</button>
+            </form>
+
+            <div style="border-top:1px solid var(--border); margin-top:12px; padding-top:10px;">
+              <label class="muted" style="display:block; margin-bottom:6px;">Check Karne ke Liye Test OTP Bhejo:</label>
+              <div class="row-wrap">
+                <input id="inpTestTarget" type="text" placeholder="Email ID or 10-digit Mobile" style="flex:1;" />
+                <button id="btnTestEmailOtp" type="button">Test Email</button>
+                <button id="btnTestSmsOtp" type="button">Test SMS</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
               <h2 class="panel-title">Private GitHub Vault & Old IDs</h2>
               <span id="vaultRepoBadge" class="pill">pixgram-vault</span>
             </div>
@@ -587,6 +647,16 @@
         vb.className = 'alert alert-warn';
         vb.textContent = `Render par PIXGRAM_VAULT_TOKEN set nahi hai — par aap yahan se JSON Export/Restore ya apne Phone Owner Server (pnpm owner) se Private Vault (${data.vault?.repo}) sync kar sakte ho.`;
       }
+
+      const otp = data.otpSettings || {};
+      $('otpSettingsPill').textContent = `${data.emailConfigured ? 'Email ON' : 'Email Off'} · ${data.smsConfigured ? 'SMS ON' : 'SMS Off'}`;
+      $('otpSettingsPill').className = data.emailConfigured || data.smsConfigured ? 'pill pill-green' : 'pill';
+      if (otp.gmailWebhookUrl && !$('inpGmailUrl').value) $('inpGmailUrl').value = otp.gmailWebhookUrl;
+      if (otp.mailFrom && !$('inpMailFrom').value) $('inpMailFrom').value = otp.mailFrom;
+      $('inpGmailSecret').placeholder = otp.gmailWebhookSecretSet ? 'Saved (leave blank to keep existing)' : 'e.g. mysecret99 (optional)';
+      $('inpBrevoKey').placeholder = otp.brevoConfigured ? 'Saved (leave blank to keep existing)' : 'Brevo API Key (xkeysib-...)';
+      $('inpFast2SmsKey').placeholder = otp.fast2smsConfigured ? 'Saved (leave blank to keep existing)' : 'Fast2SMS Authorization Key';
+      if (otp.fast2smsRoute) $('selFast2SmsRoute').value = otp.fast2smsRoute;
 
       const byFile = (data.downloadsByFile || []).map((f) => `${f.filename}: ${f.count}`).join(' | ');
       $('serverDlByFile').textContent = byFile || 'No direct server downloads yet';
@@ -803,6 +873,91 @@
         showGlobalAlert(err.message, 'err');
       }
     });
+
+    const GMAIL_APPS_SCRIPT_SNIPPET = `const SECRET_KEY = 'change-this-pixgram-secret';
+
+function doPost(e) {
+  try {
+    const payload = JSON.parse(e.postData.contents || '{}');
+    if (SECRET_KEY && payload.secret !== SECRET_KEY) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' })).setMimeType(ContentService.MimeType.JSON);
+    }
+    MailApp.sendEmail({
+      to: String(payload.to || '').trim(),
+      subject: String(payload.subject || 'PixGram OTP Code'),
+      body: String(payload.text || ('Your PixGram OTP code: ' + (payload.code || ''))),
+      htmlBody: String(payload.html || '') || undefined,
+      name: 'PixGram',
+    });
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message })).setMimeType(ContentService.MimeType.JSON);
+  }
+}`;
+
+    $('btnCopyGsCode').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(GMAIL_APPS_SCRIPT_SNIPPET);
+        showGlobalAlert('Gmail Script Code copied! Ab script.google.com par paste karein.', 'ok');
+      } catch {
+        showGlobalAlert('Copy failed — use scripts/gmail-otp-apps-script.gs from GitHub.', 'warn');
+      }
+    });
+
+    $('otpSettingsForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showGlobalAlert('');
+      const btn = $('btnSaveOtpSettings');
+      btn.disabled = true;
+      try {
+        const payload = {
+          gmailWebhookUrl: $('inpGmailUrl').value.trim(),
+          mailFrom: $('inpMailFrom').value.trim(),
+          fast2smsRoute: $('selFast2SmsRoute').value,
+        };
+        if ($('inpGmailSecret').value.trim()) payload.gmailWebhookSecret = $('inpGmailSecret').value.trim();
+        if ($('inpBrevoKey').value.trim()) payload.brevoApiKey = $('inpBrevoKey').value.trim();
+        if ($('inpFast2SmsKey').value.trim()) payload.fast2smsApiKey = $('inpFast2SmsKey').value.trim();
+
+        const res = await api('/api/owner/otp-settings', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        $('inpGmailSecret').value = '';
+        $('inpBrevoKey').value = '';
+        $('inpFast2SmsKey').value = '';
+        await loadDashboard();
+        showGlobalAlert(
+          `Saved! Email OTP: ${res.emailConfigured ? 'ON' : 'Off'} · SMS OTP: ${res.smsConfigured ? 'ON' : 'Off'}`,
+          'ok'
+        );
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    async function runTestOtp(channel) {
+      const to = $('inpTestTarget').value.trim();
+      if (!to) {
+        showGlobalAlert('Pehle test Email ID ya 10-digit Mobile Number daalo.', 'warn');
+        return;
+      }
+      showGlobalAlert('');
+      try {
+        const res = await api('/api/owner/test-otp', {
+          method: 'POST',
+          body: JSON.stringify({ channel, to }),
+        });
+        showGlobalAlert(`Test ${channel.toUpperCase()} OTP (123456) sent to ${res.to} via ${res.provider}!`, 'ok');
+      } catch (err) {
+        showGlobalAlert(err.message, 'err');
+      }
+    }
+
+    $('btnTestEmailOtp').addEventListener('click', () => runTestOtp('email'));
+    $('btnTestSmsOtp').addEventListener('click', () => runTestOtp('sms'));
 
     init().catch((err) => {
       showGateAlert(err.message || 'Failed to connect to server', 'err');

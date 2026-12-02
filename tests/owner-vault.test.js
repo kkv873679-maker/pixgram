@@ -596,4 +596,101 @@ describe('PixGram Owner Server & Private Vault Persistence', () => {
       fs.rmSync(tmp2, { recursive: true, force: true });
     }
   });
+
+  it('allows configuring & testing Email/SMS OTP gateways directly inside /owner without Render env vars', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-owner-otp-cfg-'));
+    const inbox = [];
+    const smsBox = [];
+
+    const mailSrv = await startTestServer((req, res) => {
+      const c = [];
+      req.on('data', (d) => c.push(d));
+      req.on('end', () => {
+        inbox.push(JSON.parse(Buffer.concat(c).toString('utf8')));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"ok":true}');
+      });
+    });
+
+    const smsSrv = await startTestServer((req, res) => {
+      const c = [];
+      req.on('data', (d) => c.push(d));
+      req.on('end', () => {
+        smsBox.push(JSON.parse(Buffer.concat(c).toString('utf8')));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"ok":true}');
+      });
+    });
+
+    const app = createApp({ dataDir: tmpDir, seed: false, autoRestore: false });
+    const srv = await startTestServer(app.server);
+
+    try {
+      const owner = new HttpClient(srv.baseUrl);
+      await owner.req('/api/auth/register', {
+        method: 'POST',
+        json: { email: 'kk@gmail.com', phone: '9876501234', password: 'password12' },
+      });
+      await owner.req('/api/owner/setup-pin', { method: 'POST', json: { pin: '873679' } });
+
+      const unauthSave = await new HttpClient(srv.baseUrl).req('/api/owner/otp-settings', {
+        method: 'POST',
+        json: { gmailWebhookUrl: mailSrv.baseUrl },
+      });
+      assert.equal(unauthSave.status, 401);
+
+      const badUrl = await owner.req('/api/owner/otp-settings', {
+        method: 'POST',
+        json: { gmailWebhookUrl: 'javascript:alert(1)' },
+      });
+      assert.equal(badUrl.status, 400);
+
+      const saved = await owner.req('/api/owner/otp-settings', {
+        method: 'POST',
+        json: {
+          gmailWebhookUrl: mailSrv.baseUrl,
+          gmailWebhookSecret: 'mysecret99',
+          smsWebhookUrl: smsSrv.baseUrl,
+          smsWebhookSecret: 'sms99',
+        },
+      });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.data.emailConfigured, true);
+      assert.equal(saved.data.smsConfigured, true);
+      assert.equal(saved.data.otpSettings.gmailWebhookSecretSet, true);
+      assert.equal(saved.data.otpSettings.gmailWebhookSecret, undefined);
+
+      const testMail = await owner.req('/api/owner/test-otp', {
+        method: 'POST',
+        json: { channel: 'email', to: 'kk@gmail.com' },
+      });
+      assert.equal(testMail.status, 200);
+      assert.equal(inbox.length, 1);
+      assert.equal(inbox[0].code, '123456');
+
+      const testSms = await owner.req('/api/owner/test-otp', {
+        method: 'POST',
+        json: { channel: 'sms', to: '9876501234' },
+      });
+      assert.equal(testSms.status, 200);
+      assert.equal(smsBox.length, 1);
+      assert.equal(smsBox[0].to, '+919876501234');
+
+      // Forgot Password works immediately using /owner saved settings!
+      const guest = new HttpClient(srv.baseUrl);
+      const reqOtp = await guest.req('/api/auth/forgot-password', {
+        method: 'POST',
+        json: { identifier: 'kk@gmail.com', channel: 'email' },
+      });
+      assert.equal(reqOtp.status, 200);
+      assert.equal(inbox.length, 2);
+      assert.match(inbox[1].code, /^\d{6}$/);
+    } finally {
+      await mailSrv.close();
+      await smsSrv.close();
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
