@@ -794,5 +794,12 @@ describe('PixGram Full-Stack API v2', () => {
     assert.equal(grpPost.status, 201);
     const grpList = await alice.request('/api/messages/groups');
     assert.equal(grpList.json.groups.length, 1);
+
+    // App version & auto-update metadata endpoint
+    const appVer = await alice.request('/api/app-version');
+    assert.equal(appVer.status, 200);
+    assert.equal(appVer.json.version, '5.0.01');
+    assert.equal(appVer.json.apk_version_code, 8);
+    assert.ok(Array.isArray(appVer.json.changelog) && appVer.json.changelog.length > 0);
   });
 });

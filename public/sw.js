@@ -19,6 +19,7 @@ const SHELL_ASSETS = [
   '/js/components/postDetailModal.js',
   '/js/components/storiesTray.js',
   '/js/components/storyViewer.js',
+  '/js/components/updateChecker.js',
   '/js/components/videoCall.js',
   '/js/views/auth.js',
   '/js/views/feed.js',

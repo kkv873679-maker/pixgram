@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { closeModal, openMainMenuModal } from './components/modals.js';
 import { openPostDetailModal } from './components/postDetailModal.js';
+import { checkAppUpdate } from './components/updateChecker.js';
 import { handleCallSignals } from './components/videoCall.js';
 import { resolveUrl } from './config.js';
 import { icons } from './icons.js';
@@ -387,6 +388,10 @@ async function boot() {
   if (sharedPostId > 0 && store.user) {
     openPostDetailModal(sharedPostId);
   }
+
+  setTimeout(() => {
+    checkAppUpdate({ force: false });
+  }, 700);
 
   // Request Notification permission cleanly on first tap when logged in
   const askNotifOnce = () => {

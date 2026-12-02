@@ -175,6 +175,14 @@ public class MainActivity extends Activity {
             }
         });
 
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            if (url == null) return;
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (Exception ignored) {
+            }
+        });
+
         webView.loadUrl(currentServerUrl);
         startBackgroundCallPoller();
     }
@@ -413,7 +421,20 @@ public class MainActivity extends Activity {
     private class PixGramBridge {
         @JavascriptInterface
         public String getAppInfo() {
-            return "{\"version\":\"5.0.01\",\"bundledPacks\":true}";
+            return "{\"version\":\"5.0.01\",\"versionCode\":8,\"bundledPacks\":true}";
+        }
+
+        @JavascriptInterface
+        public void openExternalUrl(final String externalUrl) {
+            if (externalUrl == null) return;
+            String trimmed = externalUrl.trim();
+            if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return;
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)));
+                } catch (Exception ignored) {
+                }
+            });
         }
 
         @JavascriptInterface

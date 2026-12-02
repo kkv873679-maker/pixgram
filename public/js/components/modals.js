@@ -17,6 +17,7 @@ import {
   openQrProfileModal,
   openSaveToCollectionModal,
 } from './instaExtras.js';
+import { checkAppUpdate } from './updateChecker.js';
 
 let activeCleanup = null;
 
@@ -1146,6 +1147,19 @@ export function openMainMenuModal({ onPrivacyChanged } = {}) {
       { className: 'menu-item-btn', style: { cursor: 'default' } },
       h('span', { className: 'menu-item-left' }, icons.sparkles(20), 'Appearance'),
       themePills
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'menu-item-btn',
+        onClick: () => {
+          closeModal();
+          checkAppUpdate({ force: true });
+        },
+      },
+      h('span', { className: 'menu-item-left' }, icons.download(20), 'Check for Update (v5.0.01)'),
+      icons.chevronRight(16)
     ),
     !window.PixGramNative
       ? h(

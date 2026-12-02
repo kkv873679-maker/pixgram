@@ -2724,4 +2724,40 @@ img, video {
   background: linear-gradient(180deg, rgba(249, 115, 22, 0.12), rgba(168, 85, 247, 0.14));
 }
 
+/* Update Popup */
+.update-ver-banner {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  text-align: center;
+  margin-bottom: 12px;
+}
+
+.update-ver-old {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.update-ver-new {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+}
+
+.update-changelog-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+
 

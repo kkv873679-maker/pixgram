@@ -20,6 +20,10 @@ const { handleMessageRoutes } = require('./routes/messages');
 const { handleCallRoutes } = require('./routes/calls');
 const { handleAiRoutes } = require('./routes/ai');
 const { handleMusicRoutes } = require('./routes/music');
+const pkg = require('../package.json');
+
+const APP_VERSION = String(pkg.version || '5.0.01');
+const APK_VERSION_CODE = 8;
 
 function createApp(overrides = {}) {
   const config = getConfig(overrides);
@@ -70,7 +74,28 @@ function createApp(overrides = {}) {
     }
 
     if (method === 'GET' && pathOnly === '/api/health') {
-      sendJson(res, 200, { ok: true, app: config.appName, timestamp: Date.now() });
+      sendJson(res, 200, { ok: true, app: config.appName, version: APP_VERSION, timestamp: Date.now() });
+      return;
+    }
+
+    if (method === 'GET' && pathOnly === '/api/app-version') {
+      const apkFile = `PixGram-v${APP_VERSION}.apk`;
+      sendJson(res, 200, {
+        app: config.appName,
+        version: APP_VERSION,
+        apk_version: APP_VERSION,
+        apk_version_code: APK_VERSION_CODE,
+        apk_size: '110 MB',
+        apk_filename: apkFile,
+        download_url: `/${apkFile}`,
+        external_download_url: `https://github.com/kkv873679-maker/pixgram/releases/latest/download/${apkFile}`,
+        changelog: [
+          'Full Instagram Pack: Live Camera, Draw Brush, Stickers & Story Polls',
+          'Close Friends ★ Green Ring, Pin/Archive Posts, Tagged Tab & QR Code',
+          '100M+ Global Song Search + Waveform Clip Trimmer & Audio Pages',
+          'DM Quote Reply, Unsend, Seen Receipt, Chat Themes & Group Chats',
+        ],
+      });
       return;
     }
 
