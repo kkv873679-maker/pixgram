@@ -30,8 +30,8 @@ const {
 } = require('./utils/security');
 const pkg = require('../package.json');
 
-const APP_VERSION = String(pkg.version || '5.0.03');
-const APK_VERSION_CODE = 10;
+const APP_VERSION = String(pkg.version || '5.0.04');
+const APK_VERSION_CODE = 11;
 
 function createApp(overrides = {}) {
   const config = getConfig(overrides);
@@ -237,6 +237,7 @@ function createApp(overrides = {}) {
     }
 
     if (
+      pathOnly === '/PixGram-v5.0.04.apk' ||
       pathOnly === '/PixGram-v5.0.03.apk' ||
       pathOnly === '/PixGram-v5.0.02.apk' ||
       pathOnly === '/PixGram-v5.0.01.apk' ||
@@ -247,16 +248,19 @@ function createApp(overrides = {}) {
       recordAppDownload(
         db,
         req,
-        pathOnly === '/download-apk' ? 'PixGram-v5.0.03.apk' : pathOnly,
+        pathOnly === '/download-apk' ? 'PixGram-v5.0.04.apk' : pathOnly,
         'server'
       );
-      const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.03.apk');
+      const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.04.apk');
+      const apkPrev3 = path.join(config.rootDir, 'dist', 'PixGram-v5.0.03.apk');
       const apkPrev2 = path.join(config.rootDir, 'dist', 'PixGram-v5.0.02.apk');
       const apkPrev = path.join(config.rootDir, 'dist', 'PixGram-v5.0.01.apk');
       const apkV6 = path.join(config.rootDir, 'dist', 'PixGram-v6.apk');
       const apkV5 = path.join(config.rootDir, 'dist', 'PixGram-v5.apk');
       const localApk = fs.existsSync(apkLatest)
         ? apkLatest
+        : fs.existsSync(apkPrev3)
+        ? apkPrev3
         : fs.existsSync(apkPrev2)
         ? apkPrev2
         : fs.existsSync(apkPrev)
@@ -273,7 +277,7 @@ function createApp(overrides = {}) {
         return;
       }
       res.writeHead(302, {
-        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.0.03.apk',
+        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.0.04.apk',
       });
       res.end();
       return;
@@ -338,9 +342,17 @@ function createApp(overrides = {}) {
     });
   });
 
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+
   function close() {
     return new Promise((resolve) => {
       server.close(() => {
+        try {
+          db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        } catch {
+          // ignore checkpoint errors
+        }
         try {
           db.close();
         } catch {

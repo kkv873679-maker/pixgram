@@ -69,7 +69,7 @@ function createVaultSnapshot(db) {
 
   return {
     version: VAULT_VERSION,
-    appVersion: '5.0.03',
+    appVersion: '5.0.04',
     exportedAt: new Date().toISOString(),
     counts: {
       users: (tables.users || []).length,
@@ -546,7 +546,7 @@ function githubHeaders(token) {
   return {
     Accept: 'application/vnd.github+json',
     Authorization: `Bearer ${token}`,
-    'User-Agent': 'PixGram-Vault/5.0.03',
+    'User-Agent': 'PixGram-Vault/5.0.04',
     'X-GitHub-Api-Version': '2022-11-28',
     'Content-Type': 'application/json',
   };

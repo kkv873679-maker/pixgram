@@ -229,7 +229,7 @@ async function fetchGithubReleaseDownloads(config) {
   try {
     const headers = {
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'PixGram-Owner/5.0.03',
+      'User-Agent': 'PixGram-Owner/5.0.04',
     };
     if (config.vaultToken) {
       headers.Authorization = `Bearer ${config.vaultToken}`;
@@ -360,7 +360,7 @@ function getOwnerStatsPayload(db, config, githubStats) {
 
   return {
     ok: true,
-    appVersion: '5.0.03',
+    appVersion: '5.0.04',
     generatedAt: new Date().toISOString(),
     totpEnabled: totpState.enabled,
     emailConfigured: hasEmailProvider(effConfig),
@@ -402,7 +402,7 @@ function recordAppDownload(db, req, rawFilename, source = 'server') {
     if (!db || !req || req.method !== 'GET') return;
     const range = String(req.headers.range || '').trim();
     if (range && !range.startsWith('bytes=0-')) return;
-    const filename = String(rawFilename || 'PixGram-v5.0.03.apk').replace(/^\/+/, '') || 'PixGram-v5.0.03.apk';
+    const filename = String(rawFilename || 'PixGram-v5.0.04.apk').replace(/^\/+/, '') || 'PixGram-v5.0.04.apk';
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 180);
     const ipHash = crypto
       .createHash('sha256')
@@ -431,7 +431,7 @@ async function handleOwnerRoutes(ctx) {
     const totpState = getTotpState(db, config);
     sendJson(res, 200, {
       ok: true,
-      appVersion: '5.0.03',
+      appVersion: '5.0.04',
       authenticated: isOwnerAuthenticated(req, db, config),
       needsSetup: !pinState.configured,
       pinSource: pinState.source,
@@ -917,7 +917,7 @@ async function handleOwnerRoutes(ctx) {
     const dlToken = signScopedToken(db, config, 'owner-apk-dl', 2 * 60 * 1000);
     sendJson(res, 200, {
       ok: true,
-      filename: 'PixGram-Owner-v5.0.03.apk',
+      filename: 'PixGram-Owner-v5.0.04.apk',
       downloadUrl: `/api/owner/download-app?dlToken=${encodeURIComponent(dlToken)}`,
       expiresInSeconds: 120,
     });
@@ -934,23 +934,23 @@ async function handleOwnerRoutes(ctx) {
     }
 
     const candidatePaths = [
-      path.join(config.rootDir, 'dist', 'PixGram-Owner-v5.0.03.apk'),
-      path.join(config.rootDir, 'owner-android', 'PixGram-Owner-v5.0.03.apk'),
+      path.join(config.rootDir, 'dist', 'PixGram-Owner-v5.0.04.apk'),
+      path.join(config.rootDir, 'owner-android', 'PixGram-Owner-v5.0.04.apk'),
     ];
     const localApk = candidatePaths.find((p) => fs.existsSync(p));
     if (localApk) {
-      res.setHeader('Content-Disposition', 'attachment; filename="PixGram-Owner-v5.0.03.apk"');
+      res.setHeader('Content-Disposition', 'attachment; filename="PixGram-Owner-v5.0.04.apk"');
       serveFileWithRanges(req, res, localApk);
       return true;
     }
 
     if (config.vaultToken) {
-      const rawUrl = `https://api.github.com/repos/${config.vaultRepo}/contents/apk/PixGram-Owner-v5.0.03.apk`;
+      const rawUrl = `https://api.github.com/repos/${config.vaultRepo}/contents/apk/PixGram-Owner-v5.0.04.apk`;
       const ghRes = await fetch(rawUrl, {
         headers: {
           Accept: 'application/vnd.github.raw',
           Authorization: `Bearer ${config.vaultToken}`,
-          'User-Agent': 'PixGram-Owner-DL/5.0.03',
+          'User-Agent': 'PixGram-Owner-DL/5.0.04',
           'X-GitHub-Api-Version': '2022-11-28',
         },
         signal: AbortSignal.timeout(15000),
@@ -959,7 +959,7 @@ async function handleOwnerRoutes(ctx) {
         const buf = Buffer.from(await ghRes.arrayBuffer());
         res.writeHead(200, {
           'Content-Type': 'application/vnd.android.package-archive',
-          'Content-Disposition': 'attachment; filename="PixGram-Owner-v5.0.03.apk"',
+          'Content-Disposition': 'attachment; filename="PixGram-Owner-v5.0.04.apk"',
           'Content-Length': buf.length,
           'Cache-Control': 'no-store',
         });

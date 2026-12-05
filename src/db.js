@@ -15,8 +15,13 @@ function createDatabase(dbPath) {
   const db = new DatabaseSync(dbPath);
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
+    PRAGMA cache_size = -65536;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA mmap_size = 134217728;
+    PRAGMA wal_autocheckpoint = 1000;
   `);
 
   db.exec(`
@@ -378,9 +383,22 @@ function createDatabase(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_call_signals_callee ON call_signals(callee_id, consumed, created_at ASC);
     CREATE INDEX IF NOT EXISTS idx_ai_messages_user ON ai_messages(user_id, created_at ASC);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_posts_type_archived_created ON posts(media_type, is_archived, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_likes_post ON likes(post_id);
+    CREATE INDEX IF NOT EXISTS idx_saves_user ON saves(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_app_downloads_created ON app_downloads(created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id, used_at, created_at DESC);
   `);
+
+  try {
+    const now = Date.now();
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+    db.prepare('DELETE FROM password_resets WHERE used_at = 0 AND expires_at < ?').run(now - 24 * 60 * 60 * 1000);
+    db.exec('PRAGMA optimize;');
+  } catch {
+    // non-fatal startup cleanup
+  }
 
   // Safe migrations for existing DBs
   if (!hasColumn(db, 'users', 'phone')) {
