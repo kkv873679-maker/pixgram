@@ -22,7 +22,7 @@ const { handleAiRoutes } = require('./routes/ai');
 const { handleMusicRoutes } = require('./routes/music');
 const { handleReelsRoutes } = require('./routes/reels');
 const { handleOwnerRoutes, recordAppDownload } = require('./routes/owner');
-const { restoreVaultFromGitHub } = require('./utils/vault');
+const { restoreVaultFromGitHub, restoreUploadMediaFromVault } = require('./utils/vault');
 const {
   getClientIp,
   enforceRateLimit,
@@ -30,8 +30,8 @@ const {
 } = require('./utils/security');
 const pkg = require('../package.json');
 
-const APP_VERSION = String(pkg.version || '5.0.02');
-const APK_VERSION_CODE = 9;
+const APP_VERSION = String(pkg.version || '5.0.03');
+const APK_VERSION_CODE = 10;
 
 function createApp(overrides = {}) {
   const config = getConfig(overrides);
@@ -237,6 +237,7 @@ function createApp(overrides = {}) {
     }
 
     if (
+      pathOnly === '/PixGram-v5.0.03.apk' ||
       pathOnly === '/PixGram-v5.0.02.apk' ||
       pathOnly === '/PixGram-v5.0.01.apk' ||
       pathOnly === '/PixGram-v5.apk' ||
@@ -246,15 +247,18 @@ function createApp(overrides = {}) {
       recordAppDownload(
         db,
         req,
-        pathOnly === '/download-apk' ? 'PixGram-v5.0.02.apk' : pathOnly,
+        pathOnly === '/download-apk' ? 'PixGram-v5.0.03.apk' : pathOnly,
         'server'
       );
-      const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.02.apk');
+      const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.03.apk');
+      const apkPrev2 = path.join(config.rootDir, 'dist', 'PixGram-v5.0.02.apk');
       const apkPrev = path.join(config.rootDir, 'dist', 'PixGram-v5.0.01.apk');
       const apkV6 = path.join(config.rootDir, 'dist', 'PixGram-v6.apk');
       const apkV5 = path.join(config.rootDir, 'dist', 'PixGram-v5.apk');
       const localApk = fs.existsSync(apkLatest)
         ? apkLatest
+        : fs.existsSync(apkPrev2)
+        ? apkPrev2
         : fs.existsSync(apkPrev)
         ? apkPrev
         : fs.existsSync(apkV6)
@@ -269,7 +273,7 @@ function createApp(overrides = {}) {
         return;
       }
       res.writeHead(302, {
-        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.0.02.apk',
+        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.0.03.apk',
       });
       res.end();
       return;
@@ -280,6 +284,12 @@ function createApp(overrides = {}) {
       const filePath = resolveSafePath(config.uploadDir, relPath);
       if (filePath && serveFileWithRanges(req, res, filePath, { immutable: true })) {
         return;
+      }
+      if (filePath && config.vaultToken) {
+        const restored = await restoreUploadMediaFromVault(relPath, filePath, config);
+        if (restored && serveFileWithRanges(req, res, filePath, { immutable: true })) {
+          return;
+        }
       }
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('File not found');

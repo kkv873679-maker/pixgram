@@ -226,15 +226,48 @@ export function renderFeedView() {
     }
   }
 
-  async function loadFeed() {
-    postsSlot.innerHTML = '';
-    postsSlot.appendChild(h('div', { className: 'empty-state' }, 'Loading feed...'));
+  let feedOffset = 0;
+  let feedLoading = false;
+  let feedHasMore = true;
+
+  function renderSkeletons(count = 2) {
+    const wrap = h('div', { className: 'feed-skeletons' });
+    for (let i = 0; i < count; i += 1) {
+      wrap.appendChild(
+        h(
+          'div',
+          { className: 'skeleton-card' },
+          h('div', { className: 'skeleton-line short' }),
+          h('div', { className: 'skeleton-box' }),
+          h('div', { className: 'skeleton-line med' }),
+          h('div', { className: 'skeleton-line short' })
+        )
+      );
+    }
+    return wrap;
+  }
+
+  async function loadFeed({ append = false } = {}) {
+    if (feedLoading) return;
+    feedLoading = true;
+    const oldLoadMore = postsSlot.querySelector('.feed-load-more');
+    if (oldLoadMore) oldLoadMore.remove();
+
+    if (!append) {
+      feedOffset = 0;
+      feedHasMore = true;
+      postsSlot.innerHTML = '';
+      postsSlot.appendChild(renderSkeletons(2));
+    }
 
     try {
-      const data = await api.get(`/api/posts?mode=${encodeURIComponent(feedMode)}&limit=30`);
-      postsSlot.innerHTML = '';
+      const data = await api.get(
+        `/api/posts?mode=${encodeURIComponent(feedMode)}&limit=15&offset=${feedOffset}`
+      );
+      if (!append) postsSlot.innerHTML = '';
 
-      if (!data.posts.length) {
+      if (!append && !data.posts.length) {
+        feedHasMore = false;
         postsSlot.appendChild(
           h(
             'div',
@@ -285,13 +318,48 @@ export function renderFeedView() {
 
       for (const post of data.posts) {
         const card = createPostCard(post, {
-          onDelete: () => loadFeed(),
+          onDelete: () => loadFeed({ append: false }),
         });
         postsSlot.appendChild(card);
       }
+
+      feedOffset += data.posts.length;
+      feedHasMore = data.posts.length >= 15;
+
+      if (feedHasMore) {
+        const moreBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'btn btn-secondary feed-load-more',
+            style: { width: '100%', justifyContent: 'center', marginBottom: '20px' },
+            onClick: () => loadFeed({ append: true }),
+          },
+          'Load more posts'
+        );
+        postsSlot.appendChild(moreBtn);
+        if ('IntersectionObserver' in window) {
+          const io = new IntersectionObserver(
+            (entries) => {
+              if (entries.some((e) => e.isIntersecting) && feedHasMore && !feedLoading) {
+                io.disconnect();
+                loadFeed({ append: true });
+              }
+            },
+            { rootMargin: '320px' }
+          );
+          io.observe(moreBtn);
+        }
+      }
     } catch (err) {
-      postsSlot.innerHTML = '';
-      postsSlot.appendChild(h('div', { className: 'empty-state' }, err.message));
+      if (!append) {
+        postsSlot.innerHTML = '';
+        postsSlot.appendChild(h('div', { className: 'empty-state' }, err.message));
+      } else {
+        showToast(err.message, true);
+      }
+    } finally {
+      feedLoading = false;
     }
   }
 

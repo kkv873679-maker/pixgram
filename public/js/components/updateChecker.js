@@ -16,7 +16,7 @@ function detectClientVersionInfo() {
         return {
           mode: 'apk',
           version: String(info.version || '5'),
-          versionCode: Number(info.versionCode || (info.version === '5.0.02' ? 9 : info.version === '5.0.01' ? 8 : 7)),
+          versionCode: Number(info.versionCode || (info.version === '5.0.03' ? 10 : info.version === '5.0.02' ? 9 : info.version === '5.0.01' ? 8 : 7)),
         };
       } catch {
         // fallback below
@@ -35,8 +35,8 @@ function detectClientVersionInfo() {
 export async function checkAppUpdate({ force = false } = {}) {
   try {
     const info = await api.get('/api/app-version');
-    const latestVer = String(info.version || '5.0.02');
-    const latestCode = Number(info.apk_version_code || 9);
+    const latestVer = String(info.version || '5.0.03');
+    const latestCode = Number(info.apk_version_code || 10);
     const client = detectClientVersionInfo();
 
     let needsUpdate = false;

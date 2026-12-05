@@ -1,6 +1,12 @@
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { resolveSafePath } = require('./http');
 
 const VAULT_VERSION = 1;
+const MAX_MEDIA_VAULT_BYTES = 4 * 1024 * 1024;
+const mediaMissCache = new Map();
+const mediaSyncedCache = new Set();
 
 const SNAPSHOT_TABLES = [
   'owner_settings',
@@ -63,7 +69,7 @@ function createVaultSnapshot(db) {
 
   return {
     version: VAULT_VERSION,
-    appVersion: '5.0.02',
+    appVersion: '5.0.03',
     exportedAt: new Date().toISOString(),
     counts: {
       users: (tables.users || []).length,
@@ -540,7 +546,7 @@ function githubHeaders(token) {
   return {
     Accept: 'application/vnd.github+json',
     Authorization: `Bearer ${token}`,
-    'User-Agent': 'PixGram-Vault/5.0.02',
+    'User-Agent': 'PixGram-Vault/5.0.03',
     'X-GitHub-Api-Version': '2022-11-28',
     'Content-Type': 'application/json',
   };
@@ -573,13 +579,13 @@ async function githubGetFile(repo, filePath, token) {
   return { exists: true, sha: data.sha || null, contentText };
 }
 
-async function githubPutFile(repo, filePath, contentText, message, token) {
+async function githubPutBase64(repo, filePath, base64Content, message, token) {
   const url = `https://api.github.com/repos/${repo}/contents/${encodeGithubPath(filePath)}`;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const existing = await githubGetFile(repo, filePath, token);
     const body = {
       message,
-      content: Buffer.from(contentText, 'utf8').toString('base64'),
+      content: base64Content,
     };
     if (existing.sha) {
       body.sha = existing.sha;
@@ -588,7 +594,7 @@ async function githubPutFile(repo, filePath, contentText, message, token) {
       method: 'PUT',
       headers: githubHeaders(token),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(15000),
     });
     if (res.status === 409 && attempt === 0) {
       continue;
@@ -600,6 +606,64 @@ async function githubPutFile(repo, filePath, contentText, message, token) {
     return res.json();
   }
   throw new Error(`GitHub PUT ${filePath} failed after SHA retry`);
+}
+
+async function githubPutFile(repo, filePath, contentText, message, token) {
+  return githubPutBase64(repo, filePath, Buffer.from(contentText, 'utf8').toString('base64'), message, token);
+}
+
+async function githubGetRawBuffer(repo, filePath, token) {
+  const url = `https://api.github.com/repos/${repo}/contents/${encodeGithubPath(filePath)}`;
+  const res = await fetch(url, {
+    headers: {
+      ...githubHeaders(token),
+      Accept: 'application/vnd.github.raw',
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) return null;
+  return Buffer.from(await res.arrayBuffer());
+}
+
+function collectReferencedUploads(tables) {
+  const refs = new Set();
+  const addUrl = (val) => {
+    const s = String(val || '').trim();
+    if (!s.startsWith('/uploads/')) return;
+    const rel = s.slice('/uploads/'.length).replace(/^\/+/, '');
+    if (rel && !rel.includes('..')) refs.add(rel);
+  };
+  for (const row of tables.users || []) addUrl(row?.avatar_url);
+  for (const row of tables.posts || []) addUrl(row?.media_url);
+  for (const row of tables.post_media || []) addUrl(row?.media_url);
+  for (const row of tables.stories || []) addUrl(row?.media_url);
+  return Array.from(refs);
+}
+
+async function restoreUploadMediaFromVault(relPath, filePath, config) {
+  const token = config?.vaultToken;
+  const repo = config?.vaultRepo || 'kkv873679-maker/pixgram-vault';
+  if (!token || !filePath || !relPath) return false;
+  const cleanRel = String(relPath).replace(/^\/+/, '');
+  const missKey = `${repo}:${cleanRel}`;
+  const missAt = mediaMissCache.get(missKey) || 0;
+  if (missAt && Date.now() - missAt < 60_000) return false;
+
+  try {
+    const buf = await githubGetRawBuffer(repo, `media/${cleanRel}`, token);
+    if (!buf || !buf.length) {
+      mediaMissCache.set(missKey, Date.now());
+      if (mediaMissCache.size > 500) mediaMissCache.clear();
+      return false;
+    }
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, buf);
+    mediaSyncedCache.add(missKey);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function syncVaultToGitHub(db, config, options = {}) {
@@ -651,12 +715,36 @@ async function syncVaultToGitHub(db, config, options = {}) {
     usersSynced += 1;
   }
 
+  // Backup referenced uploaded media files (<= 4MB) into vault media/ so avatars/photos survive restarts
+  let mediaSynced = 0;
+  if (config.uploadDir) {
+    for (const rel of collectReferencedUploads(snapshot.tables)) {
+      const mKey = `${repo}:${rel}`;
+      if (!options.forceAll && mediaSyncedCache.has(mKey)) continue;
+      if (mediaSynced >= 12) break;
+      const abs = resolveSafePath(config.uploadDir, rel);
+      if (!abs) continue;
+      try {
+        const st = fs.statSync(abs);
+        if (!st.isFile() || st.size === 0 || st.size > MAX_MEDIA_VAULT_BYTES) continue;
+        const b64 = fs.readFileSync(abs).toString('base64');
+        await githubPutBase64(repo, `media/${rel}`, b64, `backup media ${rel}`, token);
+        mediaSyncedCache.add(mKey);
+        if (mediaSyncedCache.size > 1000) mediaSyncedCache.clear();
+        mediaSynced += 1;
+      } catch {
+        // non-fatal single media skip
+      }
+    }
+  }
+
   return {
     ok: true,
     repo,
     usersCount: snapshot.counts.users,
     postsCount: snapshot.counts.posts,
     usersSynced,
+    mediaSynced,
     exportedAt: snapshot.exportedAt,
   };
 }
@@ -740,6 +828,7 @@ module.exports = {
   restoreVaultSnapshot,
   syncVaultToGitHub,
   restoreVaultFromGitHub,
+  restoreUploadMediaFromVault,
   scheduleVaultSync,
   githubGetFile,
   githubPutFile,

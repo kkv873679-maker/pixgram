@@ -1336,18 +1336,18 @@ export function openMainMenuModal({ onPrivacyChanged } = {}) {
           checkAppUpdate({ force: true });
         },
       },
-      h('span', { className: 'menu-item-left' }, icons.download(20), 'Check for Update (v5.0.02)'),
+      h('span', { className: 'menu-item-left' }, icons.download(20), 'Check for Update (v5.0.03)'),
       icons.chevronRight(16)
     ),
     !window.PixGramNative
       ? h(
           'a',
           {
-            href: resolveUrl('/PixGram-v5.0.02.apk'),
-            download: 'PixGram-v5.0.02.apk',
+            href: resolveUrl('/PixGram-v5.0.03.apk'),
+            download: 'PixGram-v5.0.03.apk',
             className: 'menu-item-btn',
           },
-          h('span', { className: 'menu-item-left' }, icons.download(20), 'Download Android APK (v5.0.02)'),
+          h('span', { className: 'menu-item-left' }, icons.download(20), 'Download Android APK (v5.0.03)'),
           icons.chevronRight(16)
         )
       : null,

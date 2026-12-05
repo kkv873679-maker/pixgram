@@ -62,6 +62,7 @@ async function fetchPexelsReels({ apiKey, query, page, category }) {
     if (!stream) continue;
     const creator = String(v.user?.name || 'Pexels Creator').trim();
     const handle = creator.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 22) || 'creator';
+    const bestFile = (v.video_files || []).find((f) => f?.link === stream) || v.video_files?.[0] || {};
     out.push({
       id: `global:pexels:${v.id}`,
       is_global: true,
@@ -70,6 +71,8 @@ async function fetchPexelsReels({ apiKey, query, page, category }) {
       media_type: 'video',
       media_url: stream,
       poster_url: v.image || '',
+      width: Number(bestFile.width || v.width || 0),
+      height: Number(bestFile.height || v.height || 0),
       caption: v.url ? `World Reel • ${creator} (${Math.round(v.duration || 0)}s)` : creator,
       location: 'Global • Pexels HD',
       music: null,
@@ -113,6 +116,8 @@ async function fetchPixabayReels({ apiKey, query, page, category }) {
       media_type: 'video',
       media_url: stream,
       poster_url: hit.videos?.medium?.thumbnail || '',
+      width: Number(hit.videos?.medium?.width || 0),
+      height: Number(hit.videos?.medium?.height || 0),
       caption: hit.tags ? `#${String(hit.tags).split(',').map((t) => t.trim().replace(/\s+/g, '')).filter(Boolean).slice(0, 4).join(' #')}` : creator,
       location: 'Global • Pixabay HD',
       music: null,
@@ -154,7 +159,7 @@ async function fetchWikimediaReels({ query, page, category }) {
     `&prop=videoinfo&viprop=url|size|mime|dimensions|thumburl|descriptionurl&iiurlwidth=540&format=json`;
 
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'PixGram/5.0.02 (https://pixgram-f4oj.onrender.com)' },
+    headers: { 'User-Agent': 'PixGram/5.0.03 (https://pixgram-f4oj.onrender.com)' },
     signal: AbortSignal.timeout(6500),
   });
   if (!res.ok) return [];
@@ -178,6 +183,8 @@ async function fetchWikimediaReels({ query, page, category }) {
       media_type: 'video',
       media_url: vi.url,
       poster_url: vi.thumburl || '',
+      width: Number(vi.width || 0),
+      height: Number(vi.height || 0),
       caption: `${cleanTitle} 🌍`,
       location: 'Global Discovery',
       music: null,

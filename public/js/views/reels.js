@@ -59,6 +59,7 @@ export function renderReelsView() {
   store.activeReelList = null;
 
   let isMuted = !isFeedSoundEnabled();
+  let autoNext = false;
   let activeCategory = 'for_you';
   let activeQuery = '';
   let currentPage = 1;
@@ -220,6 +221,9 @@ export function renderReelsView() {
                     trackAudio.pause();
                   }
                 }
+                if (reelItems[idx + 1]?.videoEl) {
+                  reelItems[idx + 1].videoEl.preload = 'auto';
+                }
                 if (idx >= reelItems.length - 2 && hasMore && !loading) {
                   loadPage(currentPage + 1, { append: true });
                 }
@@ -241,15 +245,29 @@ export function renderReelsView() {
       post.is_saved = globalSaves.has(globalKey);
     }
 
+    const isWide = Number(post.width || 0) > Number(post.height || 0) * 1.15;
+    let fitContain = isWide;
+
+    const ambientImg = post.poster_url
+      ? h('img', { src: post.poster_url, alt: '', className: 'reel-ambient-bg' })
+      : null;
+
     const trackAudio = !isGlobal && post.music?.url ? setupTrackAudio(post.music.url, post.music.start) : null;
     const videoEl = h('video', {
       src: isGlobal ? post.media_url : resolveUrl(post.media_url),
       poster: post.poster_url || undefined,
-      className: 'reel-video',
-      loop: true,
+      className: `reel-video${fitContain ? ' fit-contain' : ''}`,
+      loop: !autoNext,
       muted: trackAudio ? true : isMuted,
       playsInline: true,
       preload: 'metadata',
+    });
+
+    videoEl.addEventListener('loadedmetadata', () => {
+      if (!post.width && videoEl.videoWidth > videoEl.videoHeight * 1.15) {
+        fitContain = true;
+        videoEl.classList.add('fit-contain');
+      }
     });
 
     const errorHint = h(
@@ -267,6 +285,7 @@ export function renderReelsView() {
           fontSize: '12px',
           display: 'none',
           textAlign: 'center',
+          zIndex: 5,
         },
       },
       'Video loading slow · Swipe down for next ⇣'
@@ -291,6 +310,25 @@ export function renderReelsView() {
         progressFill.style.width = `${(videoEl.currentTime / videoEl.duration) * 100}%`;
       }
     });
+
+    const seekAtClientX = (clientX) => {
+      if (!videoEl.duration || !Number.isFinite(videoEl.duration)) return;
+      const rect = progressBar.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / (rect.width || 1)));
+      videoEl.currentTime = ratio * videoEl.duration;
+      progressFill.style.width = `${ratio * 100}%`;
+    };
+    let scrubbing = false;
+    progressBar.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      scrubbing = true;
+      seekAtClientX(e.clientX);
+    });
+    progressBar.addEventListener('pointermove', (e) => {
+      if (scrubbing) seekAtClientX(e.clientX);
+    });
+    progressBar.addEventListener('pointerup', () => { scrubbing = false; });
+    progressBar.addEventListener('pointercancel', () => { scrubbing = false; });
 
     const playIndicator = h(
       'div',
@@ -344,7 +382,40 @@ export function renderReelsView() {
 
     let lastTap = 0;
     let singleTapTimer = null;
+    let holdTimer = null;
+    let didHold = false;
+    let wasPausedBeforeHold = false;
+
+    videoEl.addEventListener('pointerdown', () => {
+      didHold = false;
+      holdTimer = setTimeout(() => {
+        didHold = true;
+        wasPausedBeforeHold = videoEl.paused;
+        if (!videoEl.paused) {
+          videoEl.pause();
+          if (trackAudio) trackAudio.pause();
+        }
+        slide.classList.add('clean-hold');
+      }, 240);
+    });
+    const endHold = () => {
+      clearTimeout(holdTimer);
+      if (didHold) {
+        slide.classList.remove('clean-hold');
+        if (!wasPausedBeforeHold) {
+          videoEl.play().catch(() => {});
+          if (trackAudio && !isMuted) trackAudio.play().catch(() => {});
+        }
+      }
+    };
+    videoEl.addEventListener('pointerup', endHold);
+    videoEl.addEventListener('pointercancel', endHold);
+
     videoEl.addEventListener('click', () => {
+      if (didHold) {
+        didHold = false;
+        return;
+      }
       const now = Date.now();
       if (now - lastTap < 280) {
         clearTimeout(singleTapTimer);
@@ -525,6 +596,40 @@ export function renderReelsView() {
       '1x'
     );
 
+    const autoNextBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'reel-rail-btn',
+        title: 'Auto scroll next reel',
+        onClick: () => {
+          autoNext = !autoNext;
+          for (const item of reelItems) {
+            item.videoEl.loop = !autoNext;
+          }
+          document.querySelectorAll('.reel-autonext-lbl').forEach((el) => {
+            el.textContent = autoNext ? 'Auto' : 'Loop';
+          });
+          showToast(autoNext ? 'Auto-Next Reel ON' : 'Repeat Loop ON');
+        },
+      },
+      h('span', { className: 'reel-autonext-lbl' }, autoNext ? 'Auto' : 'Loop')
+    );
+
+    const fitBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'reel-rail-btn',
+        title: 'Fit / Fill screen',
+        onClick: () => {
+          fitContain = !fitContain;
+          videoEl.classList.toggle('fit-contain', fitContain);
+        },
+      },
+      '⤢'
+    );
+
     const sourceTag = isGlobal
       ? h('span', { className: 'reel-source-badge' }, post.location || 'Global Reel')
       : null;
@@ -532,6 +637,7 @@ export function renderReelsView() {
     const slide = h(
       'section',
       { className: 'reel-slide' },
+      ambientImg,
       videoEl,
       h('div', { className: 'reel-scrim' }),
       playIndicator,
@@ -597,10 +703,18 @@ export function renderReelsView() {
         shareBtn,
         saveBtn,
         speedBtn,
+        autoNextBtn,
+        fitBtn,
         muteBtn
       ),
       progressBar
     );
+
+    videoEl.addEventListener('ended', () => {
+      if (autoNext && slide.nextElementSibling) {
+        slide.nextElementSibling.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
 
     if (trackAudio) {
       trackAudio.addEventListener('timeupdate', () => {

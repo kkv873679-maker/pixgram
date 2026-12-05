@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { resolveUrl } from '../config.js';
 import { icons } from '../icons.js';
-import { openProfile, store } from '../state.js';
+import { openProfile, openReelsAt, store } from '../state.js';
 import {
   formatCount,
   formatRelativeTime,
@@ -390,7 +390,23 @@ export function createPostCard(post, { onDelete } = {}) {
         observer.observe(videoEl);
       }
 
-      slide.append(videoEl, muteBtn);
+      const openReelsShortcut = h(
+        'button',
+        {
+          type: 'button',
+          className: 'post-reels-shortcut',
+          onClick: (e) => {
+            e.stopPropagation();
+            videoEl.pause();
+            if (trackAudio) trackAudio.pause();
+            openReelsAt(post);
+          },
+        },
+        icons.reels(false, 13),
+        'Reels ↗'
+      );
+
+      slide.append(videoEl, openReelsShortcut, muteBtn);
     } else {
       const imgEl = h('img', {
         src: resolveUrl(item.media_url),
