@@ -1227,6 +1227,25 @@ img, video {
   z-index: 1;
 }
 
+.reel-iframe-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 86px 0 92px;
+  position: relative;
+  z-index: 1;
+}
+
+.reel-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 12px;
+  background: #000;
+}
+
 .reel-slide.clean-hold .reel-overlay-bottom,
 .reel-slide.clean-hold .reel-actions-rail,
 .reel-slide.clean-hold .reel-scrim {

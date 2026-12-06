@@ -189,7 +189,7 @@ public class OwnerActivity extends Activity {
     private class OwnerBridge {
         @JavascriptInterface
         public String getAppInfo() {
-            return "{\"app\":\"PixGram Owner\",\"version\":\"5.0.04\"}";
+            return "{\"app\":\"PixGram Owner\",\"version\":\"5.0.05\"}";
         }
 
         @JavascriptInterface

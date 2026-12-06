@@ -98,6 +98,7 @@ function getEffectiveReelsConfig(db, config) {
     return fromDb || (cfgVal ? String(cfgVal) : '');
   };
   return {
+    youtubeApiKey: pick('reels_youtube_key', config?.youtubeApiKey),
     pexelsApiKey: pick('reels_pexels_key', config?.pexelsApiKey),
     pixabayApiKey: pick('reels_pixabay_key', config?.pixabayApiKey),
   };
@@ -106,9 +107,10 @@ function getEffectiveReelsConfig(db, config) {
 function getReelsSettingsSummary(db, config) {
   const eff = getEffectiveReelsConfig(db, config);
   return {
+    youtubeConfigured: Boolean(eff.youtubeApiKey),
     pexelsConfigured: Boolean(eff.pexelsApiKey),
     pixabayConfigured: Boolean(eff.pixabayApiKey),
-    wikimediaZeroKey: true,
+    youtubeRssZeroKey: true,
   };
 }
 

@@ -113,7 +113,7 @@ async function loginRenderOwner(renderUrl, renderPin) {
 async function fetchGithubReleasesSummary(githubRepo, token) {
   const headers = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': 'PixGram-Local-Owner/5.0.04',
+    'User-Agent': 'PixGram-Local-Owner/5.0.05',
   };
   if (token) headers.Authorization = `Bearer ${token}`;
   const releases = await fetchJsonRemote(

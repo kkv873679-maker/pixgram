@@ -30,8 +30,8 @@ const {
 } = require('./utils/security');
 const pkg = require('../package.json');
 
-const APP_VERSION = String(pkg.version || '5.0.04');
-const APK_VERSION_CODE = 11;
+const APP_VERSION = String(pkg.version || '5.0.05');
+const APK_VERSION_CODE = 12;
 
 function createApp(overrides = {}) {
   const config = getConfig(overrides);
@@ -122,7 +122,7 @@ function createApp(overrides = {}) {
 
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: wss: ws:; frame-src 'self' https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: wss: ws:; frame-src 'self' https://accounts.google.com https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     );
     return isSecure;
   }
@@ -237,6 +237,7 @@ function createApp(overrides = {}) {
     }
 
     if (
+      pathOnly === '/PixGram-v5.0.05.apk' ||
       pathOnly === '/PixGram-v5.0.04.apk' ||
       pathOnly === '/PixGram-v5.0.03.apk' ||
       pathOnly === '/PixGram-v5.0.02.apk' ||
@@ -248,10 +249,11 @@ function createApp(overrides = {}) {
       recordAppDownload(
         db,
         req,
-        pathOnly === '/download-apk' ? 'PixGram-v5.0.04.apk' : pathOnly,
+        pathOnly === '/download-apk' ? 'PixGram-v5.0.05.apk' : pathOnly,
         'server'
       );
-      const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.04.apk');
+      const apkLatest = path.join(config.rootDir, 'dist', 'PixGram-v5.0.05.apk');
+      const apkPrev4 = path.join(config.rootDir, 'dist', 'PixGram-v5.0.04.apk');
       const apkPrev3 = path.join(config.rootDir, 'dist', 'PixGram-v5.0.03.apk');
       const apkPrev2 = path.join(config.rootDir, 'dist', 'PixGram-v5.0.02.apk');
       const apkPrev = path.join(config.rootDir, 'dist', 'PixGram-v5.0.01.apk');
@@ -259,6 +261,8 @@ function createApp(overrides = {}) {
       const apkV5 = path.join(config.rootDir, 'dist', 'PixGram-v5.apk');
       const localApk = fs.existsSync(apkLatest)
         ? apkLatest
+        : fs.existsSync(apkPrev4)
+        ? apkPrev4
         : fs.existsSync(apkPrev3)
         ? apkPrev3
         : fs.existsSync(apkPrev2)
@@ -277,7 +281,7 @@ function createApp(overrides = {}) {
         return;
       }
       res.writeHead(302, {
-        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.0.04.apk',
+        Location: 'https://github.com/kkv873679-maker/pixgram/releases/latest/download/PixGram-v5.0.05.apk',
       });
       res.end();
       return;

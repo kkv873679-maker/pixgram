@@ -1,6 +1,6 @@
 {
   "name": "pixgram",
-  "version": "5.0.04",
+  "version": "5.0.05",
   "description": "PixGram - Full-stack Instagram-style social PWA powered by Node.js and SQLite",
   "main": "server.js",
   "type": "commonjs",

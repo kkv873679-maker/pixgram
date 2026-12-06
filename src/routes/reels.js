@@ -2,15 +2,27 @@ const { sendJson } = require('../utils/http');
 const { getEffectiveReelsConfig } = require('../utils/ownerCrypto');
 const { POST_SELECT_BASE, enrichPosts } = require('./helpers');
 
-const CATEGORY_QUERIES = {
-  for_you: { pexels: 'vertical lifestyle city aesthetic', wikimedia: 'festival' },
-  trending: { pexels: 'viral dance concert fireworks', wikimedia: 'dance' },
-  comedy: { pexels: 'funny pets cat reaction', wikimedia: 'carnival' },
-  music: { pexels: 'concert dj singing live music', wikimedia: 'music' },
-  travel: { pexels: 'nature waterfall mountains aerial', wikimedia: 'waterfall' },
-  cars: { pexels: 'supercar motorcycle drift racing', wikimedia: 'racing' },
-  fitness: { pexels: 'gym workout running boxing', wikimedia: 'sport' },
-  tech: { pexels: 'neon cyberpunk robotics drone', wikimedia: 'drone' },
+// Verified official public YouTube channels used for zero-key RSS discovery when YOUTUBE_API_KEY is optional
+const YOUTUBE_CATEGORY_CHANNELS = {
+  for_you: ['UCX6OQ3DkcsbYNE6H8uQQuVA', 'UCq-Fj5jknLsUf-MWSy4_brA', 'UC-lHJZR3Gqxm24_Vd_AJ5Yw'],
+  trending: ['UCX6OQ3DkcsbYNE6H8uQQuVA', 'UCq-Fj5jknLsUf-MWSy4_brA', 'UCOhHO2ICt0ti9KAh-QHvttQ'],
+  comedy: ['UC-lHJZR3Gqxm24_Vd_AJ5Yw', 'UCj22tfcQrWG7EMEKS0qLeEg', 'UC7eHZXheF8nVOfwB2PEslMw'],
+  music: ['UCq-Fj5jknLsUf-MWSy4_brA', 'UC-9-kyTW8ZkZNDHQJ6FgpwQ', 'UC3MLnUsiF5s5F3cL0yM_N0Q'],
+  travel: ['UC4R8DWoMoI7CAwX8_LjQHig', 'UCblfuW_4aGG236f6r5_aXog', 'UCyEd6QBSgat5kkC6svy4ppo'],
+  cars: ['UCOhHO2ICt0ti9KAh-QHvttQ', 'UCsTcErHg8oDvUnTzoqsYeNw', 'UC_x5XG1OV2P6uZZ5FSM9Ttw'],
+  fitness: ['UCe0TLA0EsQbE-MjuHXevj2A', 'UCblfuW_4aGG236f6r5_aXog'],
+  tech: ['UCOhHO2ICt0ti9KAh-QHvttQ', 'UCsTcErHg8oDvUnTzoqsYeNw', 'UCBJycsmduvYEL83R_U4JriQ'],
+};
+
+const CATEGORY_TERMS = {
+  for_you: 'trending viral shorts india',
+  trending: 'trending viral shorts',
+  comedy: 'hindi comedy funny shorts',
+  music: 'trending hindi music song shorts',
+  travel: 'travel nature mountains shorts',
+  cars: 'supercar bike racing shorts',
+  fitness: 'gym workout motivation shorts',
+  tech: 'iphone tech gadgets unboxing shorts',
 };
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
@@ -35,8 +47,135 @@ function cacheGet(key) {
   return entry.items;
 }
 
+function decodeXmlEntities(str = '') {
+  return String(str)
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
+
+function buildYouTubeReelItem({ videoId, title, channelTitle, provider = 'youtube' }) {
+  const cleanAuthor = String(channelTitle || 'YouTube Creator').trim();
+  const handle =
+    cleanAuthor
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24) || 'youtube_creator';
+  return {
+    id: `global:yt:${videoId}`,
+    is_global: true,
+    source_provider: provider,
+    user_id: 0,
+    media_type: 'youtube',
+    youtube_id: videoId,
+    media_url: `https://www.youtube.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0&loop=1&playlist=${videoId}&enablejsapi=1`,
+    poster_url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    caption: title || 'YouTube Video',
+    location: provider === 'youtube_api' ? 'YouTube Shorts API' : 'YouTube Official Feed',
+    music: null,
+    likes_count: 1500 + (videoId.charCodeAt(0) * 37),
+    comments_count: 85 + (videoId.charCodeAt(1) % 240),
+    views_count: 25000,
+    is_liked: false,
+    is_saved: false,
+    external_url: `https://www.youtube.com/watch?v=${videoId}`,
+    author: {
+      id: 0,
+      username: handle,
+      full_name: cleanAuthor,
+      avatar_url: `https://i.ytimg.com/vi/${videoId}/default.jpg`,
+      is_verified: true,
+      is_following: false,
+    },
+  };
+}
+
+async function fetchYouTubeApiReels({ apiKey, query, category }) {
+  if (!apiKey) return [];
+  const q = String(query || '').trim() || CATEGORY_TERMS[category] || 'trending shorts';
+  const url =
+    `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video` +
+    `&videoDuration=short&videoEmbeddable=true&maxResults=15&q=${encodeURIComponent(q)}` +
+    `&key=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetch(url, { signal: AbortSignal.timeout(6500) });
+  if (!res.ok) return [];
+  const data = await res.json();
+  const out = [];
+  for (const item of data?.items || []) {
+    const vid = item?.id?.videoId;
+    if (!vid) continue;
+    out.push(
+      buildYouTubeReelItem({
+        videoId: vid,
+        title: item.snippet?.title,
+        channelTitle: item.snippet?.channelTitle,
+        provider: 'youtube_api',
+      })
+    );
+  }
+  return out;
+}
+
+async function fetchYouTubeRssChannel(channelId) {
+  const url = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'PixGram/5.0.05 (https://pixgram-f4oj.onrender.com)' },
+    signal: AbortSignal.timeout(5500),
+  });
+  if (!res.ok) return [];
+  const xml = await res.text();
+  const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+  const authorMatch = xml.match(/<author>\s*<name>([^<]+)<\/name>/);
+  const feedAuthor = authorMatch ? decodeXmlEntities(authorMatch[1]) : 'YouTube Creator';
+  const out = [];
+  for (const entry of entries.slice(0, 8)) {
+    const idM = entry.match(/<yt:videoId>([^<]+)<\/yt:videoId>/);
+    const titleM = entry.match(/<title>([^<]+)<\/title>/);
+    if (!idM) continue;
+    out.push(
+      buildYouTubeReelItem({
+        videoId: idM[1].trim(),
+        title: titleM ? decodeXmlEntities(titleM[1]) : 'YouTube Video',
+        channelTitle: feedAuthor,
+        provider: 'youtube_rss',
+      })
+    );
+  }
+  return out;
+}
+
+async function fetchYouTubeRssReels({ category, query, page }) {
+  const channels = YOUTUBE_CATEGORY_CHANNELS[category] || YOUTUBE_CATEGORY_CHANNELS.for_you;
+  const lists = await Promise.all(channels.map((cid) => fetchYouTubeRssChannel(cid).catch(() => [])));
+  const merged = [];
+  const maxLen = Math.max(0, ...lists.map((l) => l.length));
+  for (let i = 0; i < maxLen; i += 1) {
+    for (const lst of lists) {
+      if (lst[i]) merged.push(lst[i]);
+    }
+  }
+  const q = String(query || '').trim().toLowerCase();
+  const filtered = q
+    ? merged.filter(
+        (v) =>
+          v.caption.toLowerCase().includes(q) ||
+          v.author.full_name.toLowerCase().includes(q)
+      )
+    : merged;
+
+  const perPage = 10;
+  const start = (page - 1) * perPage;
+  return filtered.slice(start, start + perPage);
+}
+
 function pickPexelsFile(videoFiles = []) {
-  const mp4s = videoFiles.filter((f) => f && f.file_type === 'video/mp4' && typeof f.link === 'string' && f.link.startsWith('https://'));
+  const mp4s = videoFiles.filter(
+    (f) => f && f.file_type === 'video/mp4' && typeof f.link === 'string' && f.link.startsWith('https://')
+  );
   if (!mp4s.length) return '';
   const ideal = mp4s.find((f) => Number(f.width || 0) >= 480 && Number(f.width || 0) <= 1080);
   return (ideal || mp4s[0]).link;
@@ -44,15 +183,11 @@ function pickPexelsFile(videoFiles = []) {
 
 async function fetchPexelsReels({ apiKey, query, page, category }) {
   if (!apiKey) return [];
-  const q = String(query || '').trim();
-  const url =
-    !q && category === 'trending'
-      ? `https://api.pexels.com/videos/popular?per_page=10&page=${page}`
-      : `https://api.pexels.com/videos/search?query=${encodeURIComponent(q || CATEGORY_QUERIES[category]?.pexels || 'trending lifestyle')}&orientation=portrait&per_page=10&page=${page}`;
-
+  const q = String(query || '').trim() || CATEGORY_TERMS[category] || 'trending lifestyle';
+  const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&orientation=portrait&per_page=8&page=${page}`;
   const res = await fetch(url, {
     headers: { Authorization: apiKey },
-    signal: AbortSignal.timeout(6500),
+    signal: AbortSignal.timeout(6000),
   });
   if (!res.ok) return [];
   const data = await res.json();
@@ -61,7 +196,6 @@ async function fetchPexelsReels({ apiKey, query, page, category }) {
     const stream = pickPexelsFile(v.video_files);
     if (!stream) continue;
     const creator = String(v.user?.name || 'Pexels Creator').trim();
-    const handle = creator.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 22) || 'creator';
     const bestFile = (v.video_files || []).find((f) => f?.link === stream) || v.video_files?.[0] || {};
     out.push({
       id: `global:pexels:${v.id}`,
@@ -73,132 +207,20 @@ async function fetchPexelsReels({ apiKey, query, page, category }) {
       poster_url: v.image || '',
       width: Number(bestFile.width || v.width || 0),
       height: Number(bestFile.height || v.height || 0),
-      caption: v.url ? `World Reel • ${creator} (${Math.round(v.duration || 0)}s)` : creator,
+      caption: `World Reel • ${creator}`,
       location: 'Global • Pexels HD',
       music: null,
       likes_count: 240 + (Number(v.id || 0) % 4800),
       comments_count: 12 + (Number(v.id || 0) % 190),
-      views_count: 1800 + (Number(v.id || 0) % 35000),
+      views_count: 2500,
       is_liked: false,
       is_saved: false,
       external_url: v.url || 'https://www.pexels.com/videos/',
       author: {
         id: 0,
-        username: handle,
+        username: creator.toLowerCase().replace(/[^a-z0-9_]+/g, '_').slice(0, 22) || 'creator',
         full_name: creator,
         avatar_url: v.image || '/seed/avatar_default.png',
-        is_verified: true,
-        is_following: false,
-      },
-    });
-  }
-  return out;
-}
-
-async function fetchPixabayReels({ apiKey, query, page, category }) {
-  if (!apiKey) return [];
-  const q = String(query || '').trim() || CATEGORY_QUERIES[category]?.pexels || 'viral lifestyle';
-  const url = `https://pixabay.com/api/videos/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&per_page=10&page=${page}&safesearch=true`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(6500) });
-  if (!res.ok) return [];
-  const data = await res.json();
-  const out = [];
-  for (const hit of data?.hits || []) {
-    const stream = hit.videos?.medium?.url || hit.videos?.small?.url || hit.videos?.large?.url || '';
-    if (!stream || !stream.startsWith('https://')) continue;
-    const creator = String(hit.user || 'Pixabay Creator').trim();
-    const handle = creator.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 22) || 'creator';
-    out.push({
-      id: `global:pixabay:${hit.id}`,
-      is_global: true,
-      source_provider: 'pixabay',
-      user_id: 0,
-      media_type: 'video',
-      media_url: stream,
-      poster_url: hit.videos?.medium?.thumbnail || '',
-      width: Number(hit.videos?.medium?.width || 0),
-      height: Number(hit.videos?.medium?.height || 0),
-      caption: hit.tags ? `#${String(hit.tags).split(',').map((t) => t.trim().replace(/\s+/g, '')).filter(Boolean).slice(0, 4).join(' #')}` : creator,
-      location: 'Global • Pixabay HD',
-      music: null,
-      likes_count: Number(hit.likes || 120),
-      comments_count: Number(hit.comments || 15),
-      views_count: Number(hit.views || 1200),
-      is_liked: false,
-      is_saved: false,
-      external_url: hit.pageURL || 'https://pixabay.com/videos/',
-      author: {
-        id: 0,
-        username: handle,
-        full_name: creator,
-        avatar_url: hit.userImageURL || '/seed/avatar_default.png',
-        is_verified: true,
-        is_following: false,
-      },
-    });
-  }
-  return out;
-}
-
-function cleanWikimediaTitle(title = '') {
-  return String(title)
-    .replace(/^File:/i, '')
-    .replace(/\.(webm|mp4)$/i, '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-async function fetchWikimediaReels({ query, page, category }) {
-  const term = String(query || '').trim() || CATEGORY_QUERIES[category]?.wikimedia || 'festival';
-  const offset = Math.max(0, (page - 1) * 16);
-  const search = `filetype:video filemime:webm ${term}`;
-  const url =
-    `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6` +
-    `&gsrsearch=${encodeURIComponent(search)}&gsrlimit=18&gsroffset=${offset}` +
-    `&prop=videoinfo&viprop=url|size|mime|dimensions|thumburl|descriptionurl&iiurlwidth=540&format=json`;
-
-  const res = await fetch(url, {
-    headers: { 'User-Agent': 'PixGram/5.0.04 (https://pixgram-f4oj.onrender.com)' },
-    signal: AbortSignal.timeout(6500),
-  });
-  if (!res.ok) return [];
-  const data = await res.json();
-  const pages = Object.values(data?.query?.pages || {});
-  const out = [];
-  for (const p of pages) {
-    const vi = p.videoinfo?.[0];
-    if (!vi || !vi.url || !vi.url.startsWith('https://')) continue;
-    if (vi.mime !== 'video/webm' && vi.mime !== 'video/mp4') continue;
-    if (Number(vi.size || 0) > 22 * 1024 * 1024) continue;
-    if (vi.duration && (Number(vi.duration) < 2 || Number(vi.duration) > 90)) continue;
-
-    const cleanTitle = cleanWikimediaTitle(p.title);
-    const shortCreator = cleanTitle.split(' ')[0]?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'world';
-    out.push({
-      id: `global:wm:${p.pageid}`,
-      is_global: true,
-      source_provider: 'wikimedia',
-      user_id: 0,
-      media_type: 'video',
-      media_url: vi.url,
-      poster_url: vi.thumburl || '',
-      width: Number(vi.width || 0),
-      height: Number(vi.height || 0),
-      caption: `${cleanTitle} 🌍`,
-      location: 'Global Discovery',
-      music: null,
-      likes_count: 180 + (Number(p.pageid || 0) % 3400),
-      comments_count: 8 + (Number(p.pageid || 0) % 95),
-      views_count: 1200 + (Number(p.pageid || 0) % 24000),
-      is_liked: false,
-      is_saved: false,
-      external_url: vi.descriptionurl || 'https://commons.wikimedia.org/',
-      author: {
-        id: 0,
-        username: `${shortCreator}_world`,
-        full_name: 'Global Commons',
-        avatar_url: vi.thumburl || '/seed/avatar_default.png',
         is_verified: true,
         is_following: false,
       },
@@ -211,23 +233,23 @@ async function fetchGlobalReels(db, config, { category, q, page }) {
   if (category === 'following') return { items: [], providers: [] };
 
   const eff = getEffectiveReelsConfig(db, config);
-  const cacheKey = `${category}:${q}:${page}:${Boolean(eff.pexelsApiKey)}:${Boolean(eff.pixabayApiKey)}`;
+  const cacheKey = `${category}:${q}:${page}:${Boolean(eff.youtubeApiKey)}:${Boolean(eff.pexelsApiKey)}`;
   const cached = cacheGet(cacheKey);
   if (cached) return { items: cached, providers: ['cache'] };
 
-  const tasks = [];
   const providers = [];
+  const tasks = [];
+  if (eff.youtubeApiKey) {
+    providers.push('youtube_api');
+    tasks.push(fetchYouTubeApiReels({ apiKey: eff.youtubeApiKey, query: q, category }).catch(() => []));
+  }
   if (eff.pexelsApiKey) {
     providers.push('pexels');
     tasks.push(fetchPexelsReels({ apiKey: eff.pexelsApiKey, query: q, page, category }).catch(() => []));
   }
-  if (eff.pixabayApiKey) {
-    providers.push('pixabay');
-    tasks.push(fetchPixabayReels({ apiKey: eff.pixabayApiKey, query: q, page, category }).catch(() => []));
-  }
-  if (!eff.pexelsApiKey || !eff.pixabayApiKey || q) {
-    providers.push('wikimedia');
-    tasks.push(fetchWikimediaReels({ query: q, page, category }).catch(() => []));
+  if (!eff.youtubeApiKey) {
+    providers.push('youtube_rss');
+    tasks.push(fetchYouTubeRssReels({ category, query: q, page }).catch(() => []));
   }
 
   const results = await Promise.all(tasks);
@@ -238,7 +260,6 @@ async function fetchGlobalReels(db, config, { category, q, page }) {
       if (list[i]) merged.push(list[i]);
     }
   }
-
   cacheSet(cacheKey, merged);
   return { items: merged, providers };
 }
@@ -334,4 +355,4 @@ async function handleReelsRoutes(ctx) {
   return false;
 }
 
-module.exports = { handleReelsRoutes, cleanWikimediaTitle };
+module.exports = { handleReelsRoutes };

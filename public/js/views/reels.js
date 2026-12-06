@@ -192,9 +192,17 @@ export function renderReelsView() {
 
   function pauseAllReels() {
     for (const item of reelItems) {
+      if (item.isYouTube && item.iframeEl) {
+        item.iframeEl.src = 'about:blank';
+        continue;
+      }
       if (item.videoEl && !item.videoEl.paused) item.videoEl.pause();
       if (item.trackAudio && !item.trackAudio.paused) item.trackAudio.pause();
     }
+  }
+
+  function ytEmbedSrc(videoId) {
+    return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&mute=${isMuted ? 1 : 0}&playsinline=1&rel=0&loop=1&playlist=${encodeURIComponent(videoId)}&enablejsapi=1`;
   }
 
   const observer =
@@ -202,23 +210,31 @@ export function renderReelsView() {
       ? new IntersectionObserver(
           (entries) => {
             for (const entry of entries) {
-              const vid = entry.target;
-              const idx = reelItems.findIndex((r) => r.videoEl === vid);
+              const target = entry.target;
+              const idx = reelItems.findIndex((r) => r.observeEl === target);
               const entryItem = idx >= 0 ? reelItems[idx] : null;
-              const trackAudio = entryItem?.trackAudio || null;
+              if (!entryItem) continue;
+              const trackAudio = entryItem.trackAudio || null;
               if (entry.isIntersecting) {
-                if (entryItem && !entryItem.viewed && !entryItem.isGlobal) {
+                if (!entryItem.viewed && !entryItem.isGlobal) {
                   entryItem.viewed = true;
                   api.post(`/api/posts/${entryItem.postId}/view`).catch(() => {});
                 }
-                vid.muted = trackAudio ? true : isMuted;
-                vid.play().catch(() => {});
-                if (trackAudio) {
-                  if (!isMuted) {
-                    claimAudioFocus(trackAudio);
-                    trackAudio.play().catch(() => {});
-                  } else {
-                    trackAudio.pause();
+                if (entryItem.isYouTube && entryItem.iframeEl) {
+                  const nextSrc = ytEmbedSrc(entryItem.youtubeId);
+                  if (entryItem.iframeEl.src !== nextSrc) {
+                    entryItem.iframeEl.src = nextSrc;
+                  }
+                } else if (entryItem.videoEl) {
+                  entryItem.videoEl.muted = trackAudio ? true : isMuted;
+                  entryItem.videoEl.play().catch(() => {});
+                  if (trackAudio) {
+                    if (!isMuted) {
+                      claimAudioFocus(trackAudio);
+                      trackAudio.play().catch(() => {});
+                    } else {
+                      trackAudio.pause();
+                    }
                   }
                 }
                 if (reelItems[idx + 1]?.videoEl) {
@@ -228,8 +244,12 @@ export function renderReelsView() {
                   loadPage(currentPage + 1, { append: true });
                 }
               } else {
-                vid.pause();
-                if (trackAudio) trackAudio.pause();
+                if (entryItem.isYouTube && entryItem.iframeEl) {
+                  if (entryItem.iframeEl.src !== 'about:blank') entryItem.iframeEl.src = 'about:blank';
+                } else if (entryItem.videoEl) {
+                  entryItem.videoEl.pause();
+                  if (trackAudio) trackAudio.pause();
+                }
               }
             }
           },
@@ -247,28 +267,44 @@ export function renderReelsView() {
 
     const isWide = Number(post.width || 0) > Number(post.height || 0) * 1.15;
     let fitContain = isWide;
+    const isYouTube = post.media_type === 'youtube' && Boolean(post.youtube_id);
 
     const ambientImg = post.poster_url
       ? h('img', { src: post.poster_url, alt: '', className: 'reel-ambient-bg' })
       : null;
 
     const trackAudio = !isGlobal && post.music?.url ? setupTrackAudio(post.music.url, post.music.start) : null;
-    const videoEl = h('video', {
-      src: isGlobal ? post.media_url : resolveUrl(post.media_url),
-      poster: post.poster_url || undefined,
-      className: `reel-video${fitContain ? ' fit-contain' : ''}`,
-      loop: !autoNext,
-      muted: trackAudio ? true : isMuted,
-      playsInline: true,
-      preload: 'metadata',
-    });
+    const iframeEl = isYouTube
+      ? h('iframe', {
+          className: 'reel-iframe',
+          src: 'about:blank',
+          title: post.caption || 'YouTube Short',
+          allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture',
+          allowFullscreen: true,
+        })
+      : null;
+    const iframeWrap = isYouTube ? h('div', { className: 'reel-iframe-wrap' }, iframeEl) : null;
 
-    videoEl.addEventListener('loadedmetadata', () => {
-      if (!post.width && videoEl.videoWidth > videoEl.videoHeight * 1.15) {
-        fitContain = true;
-        videoEl.classList.add('fit-contain');
-      }
-    });
+    const videoEl = !isYouTube
+      ? h('video', {
+          src: isGlobal ? post.media_url : resolveUrl(post.media_url),
+          poster: post.poster_url || undefined,
+          className: `reel-video${fitContain ? ' fit-contain' : ''}`,
+          loop: !autoNext,
+          muted: trackAudio ? true : isMuted,
+          playsInline: true,
+          preload: 'metadata',
+        })
+      : h('div', { style: { display: 'none' } });
+
+    if (!isYouTube) {
+      videoEl.addEventListener('loadedmetadata', () => {
+        if (!post.width && videoEl.videoWidth > videoEl.videoHeight * 1.15) {
+          fitContain = true;
+          videoEl.classList.add('fit-contain');
+        }
+      });
+    }
 
     const errorHint = h(
       'div',
@@ -290,12 +326,19 @@ export function renderReelsView() {
       },
       'Video loading slow · Swipe down for next ⇣'
     );
-    videoEl.addEventListener('error', () => {
-      errorHint.style.display = 'block';
-    });
+    if (!isYouTube) {
+      videoEl.addEventListener('error', () => {
+        errorHint.style.display = 'block';
+      });
+    }
 
+    const observeEl = isYouTube ? iframeWrap : videoEl;
     const reelEntry = {
-      videoEl,
+      observeEl,
+      videoEl: isYouTube ? null : videoEl,
+      iframeEl,
+      isYouTube,
+      youtubeId: post.youtube_id || '',
       trackAudio,
       postId: post.id,
       isGlobal,
@@ -305,11 +348,13 @@ export function renderReelsView() {
 
     const progressFill = h('div', { className: 'reel-progress-fill' });
     const progressBar = h('div', { className: 'reel-progress-bar' }, progressFill);
-    videoEl.addEventListener('timeupdate', () => {
-      if (videoEl.duration && Number.isFinite(videoEl.duration)) {
-        progressFill.style.width = `${(videoEl.currentTime / videoEl.duration) * 100}%`;
-      }
-    });
+    if (!isYouTube) {
+      videoEl.addEventListener('timeupdate', () => {
+        if (videoEl.duration && Number.isFinite(videoEl.duration)) {
+          progressFill.style.width = `${(videoEl.currentTime / videoEl.duration) * 100}%`;
+        }
+      });
+    }
 
     const seekAtClientX = (clientX) => {
       if (!videoEl.duration || !Number.isFinite(videoEl.duration)) return;
@@ -530,6 +575,14 @@ export function renderReelsView() {
           isMuted = !isMuted;
           setFeedSoundEnabled(!isMuted);
           for (const item of reelItems) {
+            if (item.isYouTube && item.iframeEl && item.iframeEl.contentWindow) {
+              item.iframeEl.contentWindow.postMessage(
+                JSON.stringify({ event: 'command', func: isMuted ? 'mute' : 'unMute', args: '' }),
+                '*'
+              );
+              continue;
+            }
+            if (!item.videoEl) continue;
             if (item.trackAudio) {
               item.videoEl.muted = true;
               if (!isMuted && !item.videoEl.paused && item.videoEl.isConnected) {
@@ -630,6 +683,21 @@ export function renderReelsView() {
       '⤢'
     );
 
+    const nextBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'reel-rail-btn',
+        title: 'Next Reel',
+        onClick: () => {
+          if (slide.nextElementSibling) {
+            slide.nextElementSibling.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        },
+      },
+      '↓ Next'
+    );
+
     const sourceTag = isGlobal
       ? h('span', { className: 'reel-source-badge' }, post.location || 'Global Reel')
       : null;
@@ -638,7 +706,7 @@ export function renderReelsView() {
       'section',
       { className: 'reel-slide' },
       ambientImg,
-      videoEl,
+      isYouTube ? iframeWrap : videoEl,
       h('div', { className: 'reel-scrim' }),
       playIndicator,
       errorHint,
@@ -702,26 +770,29 @@ export function renderReelsView() {
         commentBtn,
         shareBtn,
         saveBtn,
-        speedBtn,
-        autoNextBtn,
-        fitBtn,
+        !isYouTube ? speedBtn : null,
+        !isYouTube ? autoNextBtn : null,
+        !isYouTube ? fitBtn : null,
+        isYouTube ? nextBtn : null,
         muteBtn
       ),
       progressBar
     );
 
-    videoEl.addEventListener('ended', () => {
-      if (autoNext && slide.nextElementSibling) {
-        slide.nextElementSibling.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    });
+    if (!isYouTube) {
+      videoEl.addEventListener('ended', () => {
+        if (autoNext && slide.nextElementSibling) {
+          slide.nextElementSibling.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    }
 
     if (trackAudio) {
       trackAudio.addEventListener('timeupdate', () => {
         if (!slide.isConnected && !trackAudio.paused) trackAudio.pause();
       });
     }
-    if (observer) observer.observe(videoEl);
+    if (observer) observer.observe(observeEl);
     return slide;
   }
 
